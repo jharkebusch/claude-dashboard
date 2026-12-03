@@ -58,8 +58,7 @@ h3 { font-size: 14px; font-weight: 600; margin: 0; }
 .dot.live { background: var(--good); box-shadow: 0 0 0 3px rgba(12, 163, 12, 0.18); }
 .dot.blocked { background: var(--warning); box-shadow: 0 0 0 3px rgba(250, 178, 25, 0.18); }
 
-section, .stack { display: flex; flex-direction: column; gap: 16px; }
-.stack { gap: 10px; }
+section { display: flex; flex-direction: column; gap: 16px; }
 .group-head, .title-line { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .group-head.spread { align-items: center; justify-content: space-between; gap: 12px 16px; }
 .filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -89,7 +88,6 @@ section, .stack { display: flex; flex-direction: column; gap: 16px; }
     color: var(--muted); font: inherit; font-size: 12px; padding: 11px 20px; cursor: pointer;
 }
 .more:hover { color: var(--ink-2); background: rgba(255, 255, 255, 0.03); }
-.more.boxed { width: fit-content; border: 1px solid var(--border); border-radius: 9px; padding: 7px 14px; }
 
 /* --- strips: one card split by hairlines ----------------------------------- */
 
@@ -141,22 +139,20 @@ select:hover { color: var(--ink); }
 }
 .chip.auto { height: 18px; font-size: 11px; margin-left: 8px; color: var(--muted); }
 
-.long-list { display: grid; gap: 16px; }
-.long { padding: 20px; display: flex; flex-direction: column; gap: 18px; }
-.long-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.long-title { font-size: 15px; font-weight: 600; }
-.long-top .push { margin-left: auto; }
-.long-where { display: flex; flex-direction: column; gap: 6px; margin-top: -8px; overflow-wrap: anywhere; }
+.toggle {
+    appearance: none; display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.toggle:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
+.toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+/* Lines up with the session title: cell padding, toggle, dot and the gaps between. */
+tr.detail td { white-space: normal; border-top: 0; padding: 0 20px 16px 80px; }
+/* At phone widths the table scrolls sideways; keep the detail inside the screen (page and cell padding). */
+.long-detail { display: flex; flex-direction: column; gap: 10px; max-width: calc(100vw - 170px); }
 .long-summary { margin: 0; max-width: 80ch; font-size: 13px; color: var(--ink-2); }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 16px 20px; }
-.stats > div { display: flex; flex-direction: column; gap: 3px; }
-.stats > .wide { grid-column: span 2; }
-.stats b { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.stats b .note { font-weight: 400; }
-.stats .track { margin-top: 6px; }
 .long-foot {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
-    padding-top: 14px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); overflow-wrap: anywhere;
+    font-size: 12px; color: var(--muted); overflow-wrap: anywhere;
 }
 .cmd {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
@@ -203,6 +199,7 @@ th:last-child, td:last-child { padding-right: 20px; }
 details th, details td { padding: 7px 12px 7px 0; }
 #sessions-table .clip { max-width: 30ch; }
 #sessions-table td:nth-child(2) .clip { max-width: 24ch; }
+#long-table .clip { max-width: 64ch; }
 details th:first-child, details td:first-child { padding-left: 0; }
 tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -268,10 +265,10 @@ main { transition: opacity .15s ease; }
             <button type="button" class="more" id="live-more" hidden></button>
         </div>
 
-        <div class="stack" id="long-section" hidden>
-            <div class="card-head"><h3>Long sessions</h3><span class="note" id="long-note"></span></div>
-            <div class="long-list" id="long-sessions"></div>
-            <button type="button" class="more boxed" id="long-more" hidden></button>
+        <div class="card flush" id="long-section" hidden>
+            <div class="card-head inset"><h3>Long sessions</h3><span class="note" id="long-note"></span></div>
+            <div class="wrap"><table id="long-table" class="wide-table"></table></div>
+            <button type="button" class="more" id="long-more" hidden></button>
         </div>
     </section>
 
@@ -360,7 +357,7 @@ const RANGES = [
 ];
 const state = {
     range: "30d", project: "all", host: "all", snap: null, fetching: false,
-    breakdown: "project", expanded: { live: false, long: false }
+    breakdown: "project", expanded: { live: false, long: false }, longOpen: new Set()
 };
 const tip = document.getElementById("tip");
 
@@ -875,13 +872,27 @@ function renderLifetime(snap) {
     }
 }
 
-// Shared by both session lists, so a session on each reads the same.
-function contextOf(s, mark) {
+// Shared by both session tables, so a session on each reads the same.
+function contextCell(s, mark) {
     const fill = mark.tokens ? s.context / mark.tokens : 0;
-    return {
-        pct: Math.round(fill * 100),
-        meter: meter(Math.min(100, Math.max(1.5, fill * 100)), `var(${severity(fill * 100)})`)
-    };
+    return el("td", {}, [el("div", { class: "ctx" }, [
+        el("span", { class: "num-line" }, [
+            el("span", { class: "name", text: fmtTokens(s.context) }),
+            el("span", { class: "note", text: ` ${Math.round(fill * 100)}%` })
+        ]),
+        meter(Math.min(100, Math.max(1.5, fill * 100)), `var(${severity(fill * 100)})`)
+    ])]);
+}
+
+function sessionCell(dot, title, sub, lead) {
+    return el("td", {}, [el("div", { class: "who" }, [
+        ...(lead ? [lead] : []),
+        el("span", { class: "dot" + dot }),
+        el("div", {}, [
+            el("span", { class: "name clip", title, text: title }),
+            el("span", { class: "note clip", title: sub, text: sub })
+        ])
+    ])]);
 }
 
 const markLabel = mark => mark.handoff
@@ -903,24 +914,9 @@ function moreButton(key, total) {
 function liveRow(s, showCost, showHost, mark) {
     const where = [s.path || s.project, s.branch, showHost && s.host, s.models.join(", ")];
     if (!s.active) where.push(`idle ${fmtDuration((Date.now() - new Date(s.end).getTime()) / 1000)}`);
-    const title = s.title || "Untitled session";
-    const sub = where.filter(Boolean).join(" · ");
-    const context = contextOf(s, mark);
     const row = el("tr", {}, [
-        el("td", {}, [el("div", { class: "who" }, [
-            el("span", { class: "dot" + (s.active ? " live" : "") }),
-            el("div", {}, [
-                el("span", { class: "name clip", title, text: title }),
-                el("span", { class: "note clip", title: sub, text: sub })
-            ])
-        ])]),
-        el("td", {}, [el("div", { class: "ctx" }, [
-            el("span", { class: "num-line" }, [
-                el("span", { class: "name", text: fmtTokens(s.context) }),
-                el("span", { class: "note", text: ` ${context.pct}%` })
-            ]),
-            context.meter
-        ])])
+        sessionCell(s.active ? " live" : "", s.title || "Untitled session", where.filter(Boolean).join(" · ")),
+        contextCell(s, mark)
     ]);
     const cells = [
         fmtTokens(s.tokens), fmtInt(s.turns), fmtTokens(s.output), fmtTokens(s.cache_read),
@@ -973,81 +969,91 @@ function renderLiveSessions(snap) {
     table.appendChild(body);
 }
 
-function longSessionCard(s, showCost, showHost, mark) {
-    const card = el("article", { class: "card long" });
-    const dot = { busy: " live", blocked: " blocked" }[s.status] || "";
-    const idle = (Date.now() - new Date(s.end).getTime()) / 1000;
-    card.appendChild(el("div", { class: "long-top" }, [
-        el("span", { class: "dot" + dot }),
-        el("span", { class: "long-title", text: s.title || "Untitled session" }),
-        el("span", { class: "chip", text: s.status === "unknown" ? "status unknown" : s.status }),
-        ...(s.background ? [el("span", { class: "chip", text: "background" })] : []),
-        ...(showHost && s.host ? [el("span", { class: "chip", text: s.host })] : []),
-        el("span", { class: "note push", text: `last request ${fmtDuration(idle)} ago` })
-    ]));
+// A background session reports its task state (working, done, blocked), any
+// other session its process status (busy, idle); the server prefers the state.
+const STATUS_DOT = { working: " live", busy: " live", blocked: " blocked" };
 
-    const where = el("div", { class: "long-where" }, [
-        el("span", { class: "note", text: `${s.path || s.project}${s.branch ? " · " + s.branch : ""}` })
+// One row per session; its toggle opens a second row with what does not fit a column.
+function longRows(s, showCost, showHost, mark, span) {
+    const idle = (Date.now() - new Date(s.end).getTime()) / 1000;
+    // Status first: the long paths of worktree sessions would clip it otherwise.
+    const where = [
+        s.status === "unknown" ? "status unknown" : s.status, s.background && "background",
+        `last request ${fmtDuration(idle)} ago`, showHost && s.host, s.path || s.project, s.branch
+    ];
+    const title = s.title || "Untitled session";
+    const detailId = "long-detail-" + s.id;
+    const expanded = state.longOpen.has(s.id);
+    const chevron = svgEl("svg", {
+        viewBox: "0 0 24 24", width: 14, height: 14, fill: "none", stroke: "currentColor",
+        "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
+    });
+    chevron.appendChild(svgEl("path", { d: "M9 6l6 6-6 6" }));
+    const toggle = el("button", {
+        type: "button", class: "toggle", "aria-expanded": String(expanded), "aria-controls": detailId,
+        "aria-label": "Details: " + title, "data-focus": s.id
+    }, [chevron]);
+
+    const row = el("tr", {}, [
+        sessionCell(STATUS_DOT[s.status] || "", title, where.filter(Boolean).join(" · "), toggle),
+        contextCell(s, mark)
     ]);
+    const cells = [
+        fmtTokens(s.tokens), fmtInt(s.turns), fmtInt(s.compactions),
+        fmtDuration((new Date(s.end) - new Date(s.start)) / 1000)
+    ];
+    if (showCost) cells.push(fmtUSD(s.cost));
+    cells.forEach((text, i) => row.appendChild(el("td", { class: i ? "num" : "num name", text })));
+
+    const detail = el("tr", { class: "detail", id: detailId }, [
+        el("td", { colspan: span }, [longDetail(s, showHost)])
+    ]);
+    detail.hidden = !expanded;
+    toggle.addEventListener("click", () => {
+        const open = !state.longOpen.has(s.id);
+        if (open) state.longOpen.add(s.id);
+        else state.longOpen.delete(s.id);
+        toggle.setAttribute("aria-expanded", String(open));
+        detail.hidden = !open;
+    });
+    return [row, detail];
+}
+
+function longDetail(s, showHost) {
+    const box = el("div", { class: "long-detail" });
     // Claude Code writes these while a session is left alone, so one can be days old.
     if (s.summary) {
-        where.appendChild(el("p", { class: "long-summary" }, [
+        box.appendChild(el("p", { class: "long-summary" }, [
             document.createTextNode(s.summary),
             ...(s.summary_at ? [el("span", { class: "note", text: ` · ${fmtStamp(s.summary_at)}` })] : [])
         ]));
     }
-    card.appendChild(where);
-
-    const context = contextOf(s, mark);
     const c = s.last_compaction;
-    const stats = el("div", { class: "stats" }, [
-        el("div", { class: "wide" }, [
-            el("span", { class: "note", text: "Context now" }),
-            el("b", {}, [
-                document.createTextNode(fmtTokens(s.context) + " "),
-                el("span", { class: "note", text: `${context.pct}% of ${markLabel(mark)}` })
-            ]),
-            context.meter
-        ]),
-        el("div", { class: "wide" }, [
-            el("span", { class: "note", text: "Compactions" }),
-            el("b", { text: fmtInt(s.compactions) }),
-            ...(c ? [el("span", { class: "note", text: `last ${fmtTokens(c.before)} to ${fmtTokens(c.after)} · ${c.trigger} · ${fmtStamp(c.at)}` })] : [])
-        ])
-    ]);
-    const cells = [
-        ["Tokens", fmtTokens(s.tokens)],
-        ["Turns", fmtInt(s.turns)],
-        ["Duration", fmtDuration((new Date(s.end) - new Date(s.start)) / 1000)],
-        ["Started", fmtStamp(s.start)]
-    ];
-    if (showCost) cells.push(["API-equivalent", fmtUSD(s.cost)]);
-    for (const [label, value] of cells) {
-        stats.appendChild(el("div", {}, [el("span", { class: "note", text: label }), el("b", { text: value })]));
-    }
-    card.appendChild(stats);
+    const facts = [s.path || s.project, s.branch, `started ${fmtStamp(s.start)}`];
+    if (c) facts.push(`last compaction ${fmtTokens(c.before)} to ${fmtTokens(c.after)}`, c.trigger, fmtStamp(c.at));
+    box.appendChild(el("span", { class: "note", text: facts.filter(Boolean).join(" · ") }));
 
     // How to get back in: attach while it runs detached, resume once it ended.
+    const link = (href, text) =>
+        el("a", { href, target: "_blank", rel: "noopener noreferrer", "data-focus": href, text });
     const foot = el("div", { class: "long-foot" });
     foot.appendChild(s.command
         ? el("code", { class: "cmd", text: s.command })
         : el("span", { text: "open in a terminal" + (showHost ? ` on ${s.host}` : "") }));
-    if (s.remote_url) {
-        foot.appendChild(el("a", { href: s.remote_url, target: "_blank", rel: "noopener noreferrer", text: "Remote Control" }));
-    }
+    if (s.remote_url) foot.appendChild(link(s.remote_url, "Remote Control"));
     if (s.prs.length) {
         const shownPrs = s.prs.slice(-4);
         const prs = el("span", { text: "PRs " });
         shownPrs.forEach((pr, i) => {
             if (i) prs.appendChild(document.createTextNode(", "));
-            prs.appendChild(el("a", { href: pr.url, target: "_blank", rel: "noopener noreferrer", text: pr.label }));
+            prs.appendChild(link(pr.url, pr.label));
         });
         if (s.prs.length > shownPrs.length) prs.appendChild(document.createTextNode(` and ${s.prs.length - shownPrs.length} earlier`));
         foot.appendChild(prs);
     }
     if (s.handoff) foot.appendChild(el("span", { text: "handoff " + s.handoff }));
-    card.appendChild(foot);
-    return card;
+    box.appendChild(foot);
+    return box;
 }
 
 function renderLongSessions(snap) {
@@ -1056,14 +1062,25 @@ function renderLongSessions(snap) {
     section.hidden = !list.length;
     if (section.hidden) return;
 
-    const host = document.getElementById("long-sessions");
-    host.textContent = "";
+    const table = document.getElementById("long-table");
+    // Every live update rebuilds the table; keep keyboard focus on the same control.
+    const focus = table.contains(document.activeElement) && document.activeElement.dataset.focus;
+    table.textContent = "";
     const open = list.filter(s => s.open).length;
-    document.getElementById("long-note").textContent =
-        `Background, handoff and compacted sessions · ${open} open · ended ones follow the filters`;
+    document.getElementById("long-note").textContent = `Background, handoff and compacted sessions · ${open} open`
+        + ` · ended ones follow the filters · context against ${markLabel(snap.context_mark)}`;
+
+    const cost = snap.cost_enabled;
+    const head = ["Session", "Context", "Tokens", "Turns", "Compactions", "Duration"];
+    if (cost) head.push("API-equivalent");
+    table.appendChild(el("thead", {}, [el("tr", {}, head.map((h, i) =>
+        el("th", { class: i >= 2 ? "num" : "", text: h })))]));
+    const body = el("tbody");
     const multi = machineCount(snap) > 1;
-    for (const s of shown(list, "long")) host.appendChild(longSessionCard(s, snap.cost_enabled, multi, snap.context_mark));
+    for (const s of shown(list, "long")) body.append(...longRows(s, cost, multi, snap.context_mark, head.length));
+    table.appendChild(body);
     moreButton("long", list.length);
+    if (focus) table.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
 }
 
 function renderDailyExtras(snap) {
