@@ -165,6 +165,30 @@ class LongSessionsTest(unittest.TestCase):
         self.ingest()
         self.assertEqual(self.listed()["bg-1"]["context"], 25_000)
 
+    def test_the_current_sessions_list_shows_the_same_context(self):
+        self.compacted_background_session()
+        self.ingest()
+        snapshot = serve.build_snapshot("30d", "all", "all")
+        contexts = [s["context"] for key in ("live_sessions", "long_sessions") for s in snapshot[key]]
+        self.assertEqual(contexts, [18_401, 18_401])
+
+    def test_context_is_measured_against_the_handoff_mark_when_one_is_set(self):
+        saved = serve.CONFIG.get("handoff_tokens")
+        serve.CONFIG["handoff_tokens"] = 300_000
+        try:
+            mark = serve.build_snapshot("30d", "all", "all")["context_mark"]
+        finally:
+            serve.CONFIG["handoff_tokens"] = saved
+        self.assertEqual(mark, {"tokens": 300_000, "handoff": True})
+
+    def test_without_a_handoff_mark_context_is_measured_against_the_window(self):
+        saved = serve.CONFIG.pop("handoff_tokens", None)
+        try:
+            mark = serve.build_snapshot("30d", "all", "all")["context_mark"]
+        finally:
+            serve.CONFIG["handoff_tokens"] = saved
+        self.assertEqual(mark, {"tokens": serve.CONFIG["context_window"], "handoff": False})
+
     def test_a_subagents_requests_and_compactions_are_not_the_sessions_context(self):
         self.compacted_background_session()
         self.transcript("bg-1", [request("bg-1", "sub-r", 2, 150_000, sidechain=True),

@@ -54,6 +54,7 @@ LIVE_WINDOW = 300               # wrote this recently -> shown as running
 OPEN_WINDOW = 900               # wrote this recently -> still listed, marked idle
 AGENTS_STALE = 180              # a machine's session list older than this is not trusted
 LONG_SESSIONS_LIMIT = 20
+DEFAULT_BRANCHES = "('main', 'master', 'HEAD', '')"
 HOME_PREFIX = re.compile(r"^(/home/[^/]+|/Users/[^/]+|/root)(?=/|$)")
 
 _db_lock = threading.Lock()
@@ -566,47 +567,24 @@ def build_snapshot(range_key, project, host):
         "days": len(worked),
     }
 
-    project_cost = {}
-    for r in query(
-        f"SELECT project, model, {TOKEN_SUM} FROM requests WHERE {scope} GROUP BY project, model",
-        params,
-    ):
-        project_cost[r["project"]] = project_cost.get(r["project"], 0) + row_cost(r)
     projects = [
-        {
-            "project": r["project"] or "(none)",
-            "tokens": r["tokens"] or 0,
-            "requests": r["requests"] or 0,
-            "sessions": r["sessions"] or 0,
-            "cost": project_cost.get(r["project"], 0.0),
-        }
-        for r in query(
-            f"SELECT project, COUNT(DISTINCT session_id) AS sessions, {TOKEN_SUM}"
-            f" FROM requests WHERE {scope} GROUP BY project ORDER BY tokens DESC LIMIT 15",
-            params,
-        )
+        {**p, "project": p["project"] or "(none)"} for p in breakdown("project", scope, params, 15)
     ]
+    hosts = breakdown("host", scope, params)
 
-    host_cost = {}
-    for r in query(
-        f"SELECT host, model, {TOKEN_SUM} FROM requests WHERE {scope} GROUP BY host, model",
+    # The closest the transcripts come to "what did this feature cost": every
+    # request records its branch, where PR links exist only for GitHub. The
+    # default branches and a detached HEAD are not one piece of work, so they are
+    # totalled for the card's note rather than listed.
+    on_default = f"COALESCE(branch, '') IN {DEFAULT_BRANCHES}"
+    branches = breakdown("branch", f"{scope} AND NOT {on_default}", params, 15)
+    default_branch_tokens = query(
+        "SELECT SUM(input + output + cache_read + cache_w5m + cache_w1h) AS t"
+        f" FROM requests WHERE {scope} AND {on_default}",
         params,
-    ):
-        host_cost[r["host"]] = host_cost.get(r["host"], 0) + row_cost(r)
-    hosts = [
-        {
-            "host": r["host"],
-            "tokens": r["tokens"] or 0,
-            "requests": r["requests"] or 0,
-            "sessions": r["sessions"] or 0,
-            "cost": host_cost.get(r["host"], 0.0),
-        }
-        for r in query(
-            f"SELECT host, COUNT(DISTINCT session_id) AS sessions, {TOKEN_SUM}"
-            f" FROM requests WHERE {scope} GROUP BY host ORDER BY tokens DESC",
-            params,
-        )
-    ]
+    )[0]["t"] or 0
+
+    handoff = int(CONFIG.get("handoff_tokens") or 0)
 
     return {
         "version": version,
@@ -639,6 +617,14 @@ def build_snapshot(range_key, project, host):
         "monthly": monthly_series(meta),
         "projects": projects,
         "hosts": hosts,
+        "branches": branches,
+        "default_branch_tokens": default_branch_tokens,
+        # What both session lists measure context against: the handoff mark when
+        # one is set, otherwise the model's context window.
+        "context_mark": {
+            "tokens": handoff or int(CONFIG.get("context_window", 1_000_000)),
+            "handoff": bool(handoff),
+        },
         "sessions": recent_sessions(scope, params),
         "live_sessions": live_sessions(),
         "long_sessions": long_sessions(scope, params, machine_agents()),
@@ -646,6 +632,32 @@ def build_snapshot(range_key, project, host):
         "cost_enabled": bool(CONFIG.get("show_cost", True)),
         "other_color": OTHER_COLOR,
     }
+
+
+def breakdown(column, where, params, limit=-1):
+    """Tokens, sessions, requests and API-equivalent cost per value of `column`,
+    largest first. Cost is summed per model, since each model has its own rates."""
+    cost = {}
+    for r in query(
+        f"SELECT {column} AS value, model, {TOKEN_SUM} FROM requests"
+        f" WHERE {where} GROUP BY value, model",
+        params,
+    ):
+        cost[r["value"]] = cost.get(r["value"], 0) + row_cost(r)
+    return [
+        {
+            column: r["value"],
+            "tokens": r["tokens"] or 0,
+            "requests": r["requests"] or 0,
+            "sessions": r["sessions"] or 0,
+            "cost": cost.get(r["value"], 0.0),
+        }
+        for r in query(
+            f"SELECT {column} AS value, COUNT(DISTINCT session_id) AS sessions, {TOKEN_SUM}"
+            f" FROM requests WHERE {where} GROUP BY value ORDER BY tokens DESC LIMIT ?",
+            [*params, limit],
+        )
+    ]
 
 
 def session_costs(session_ids):
@@ -750,8 +762,10 @@ def live_sessions(limit=8):
             ids,
         )
     }
+    progress = session_progress(ids)
     now = time.time()
     for row in rows:
+        row["context"] = progress[row["id"]]["context"] if row["id"] else 0
         d = detail.get(row["id"])
         if d:
             row.update(
@@ -764,6 +778,43 @@ def live_sessions(limit=8):
             )
         row["active"] = (now - datetime.fromisoformat(row["end"]).timestamp()) < LIVE_WINDOW
     return rows
+
+
+def session_progress(ids):
+    """Per session: its newest main-thread request, its compactions oldest first,
+    and the context it carries now.
+
+    Shared by both session lists, so a session on each shows the same context.
+    It is the sum the handoff hook measures: the last request's prompt, input
+    plus cache read and writes.
+    """
+    marks = ",".join("?" * len(ids))
+    # With a single max() SQLite takes the bare columns from the row holding the
+    # maximum, so this is one pass, not one per session.
+    latest = {r["session_id"]: r for r in query(
+        "SELECT session_id, MAX(ts_epoch) AS ts_epoch, cwd, branch,"
+        " input + cache_read + cache_w5m + cache_w1h AS context FROM requests"
+        f" WHERE sidechain = 0 AND session_id IN ({marks}) GROUP BY session_id",
+        ids,
+    )}
+    compactions = {}
+    for c in query(
+        f"SELECT * FROM compactions WHERE session_id IN ({marks}) ORDER BY ts_epoch", ids
+    ):
+        compactions.setdefault(c["session_id"], []).append(c)
+
+    progress = {}
+    for sid in ids:
+        last, done = latest.get(sid), compactions.get(sid, [])
+        compacted = done[-1] if done else None
+        # A compaction newer than the last request is what the next request will
+        # start from; otherwise the last request's prompt is the context.
+        if compacted and (not last or compacted["ts_epoch"] > last["ts_epoch"]):
+            context = compacted["post_tokens"] or 0
+        else:
+            context = last["context"] if last else 0
+        progress[sid] = {"last": last, "compactions": done, "context": context}
+    return progress
 
 
 def machine_agents():
@@ -843,20 +894,7 @@ def long_sessions(scope, params, agents):
     info = {r["session_id"]: dict(r) for r in query(
         f"SELECT * FROM session_info WHERE session_id IN ({marks})", ids
     )}
-    # The newest main-thread request: where the session is now, and how much
-    # context it last sent. With a single max() SQLite takes the bare columns
-    # from the row holding the maximum, so this is one pass, not one per row.
-    latest = {r["session_id"]: r for r in query(
-        "SELECT session_id, MAX(ts_epoch) AS ts_epoch, cwd, branch,"
-        " input + cache_read + cache_w5m + cache_w1h AS context FROM requests"
-        f" WHERE sidechain = 0 AND session_id IN ({marks}) GROUP BY session_id",
-        ids,
-    )}
-    compactions = {}
-    for c in query(
-        f"SELECT * FROM compactions WHERE session_id IN ({marks}) ORDER BY ts_epoch", ids
-    ):
-        compactions.setdefault(c["session_id"], []).append(c)
+    progress = session_progress(ids)
     prs = {}
     for p in query(
         f"SELECT * FROM session_prs WHERE session_id IN ({marks}) ORDER BY ts_epoch", ids
@@ -864,23 +902,14 @@ def long_sessions(scope, params, agents):
         label = f"{(p['repo'] or '').rsplit('/', 1)[-1]}#{p['number']}" if p["number"] else p["url"]
         prs.setdefault(p["session_id"], []).append({"url": p["url"], "label": label})
 
-    window = int(CONFIG.get("context_window", 1_000_000))
     for row in rows:
         sid = row["id"]
         meta = info.get(sid, {})
-        last = latest.get(sid)
+        last, done = progress[sid]["last"], progress[sid]["compactions"]
+        compacted = done[-1] if done else None
         if last:
             row["path"] = short_path(last["cwd"] or "")
             row["branch"] = last["branch"] or ""
-
-        done = compactions.get(sid, [])
-        compacted = done[-1] if done else None
-        # A compaction newer than the last request is what the next request will
-        # start from; otherwise the last request's prompt is the context.
-        if compacted and (not last or compacted["ts_epoch"] > last["ts_epoch"]):
-            context = compacted["post_tokens"] or 0
-        else:
-            context = last["context"] if last else 0
 
         entries = agents.get(row["host"])
         entry = (entries or {}).get(sid)
@@ -904,8 +933,7 @@ def long_sessions(scope, params, agents):
                 "background": meta.get("kind") == "bg",
                 "status": status,
                 "open": entry is not None,
-                "context": context,
-                "context_window": window,
+                "context": progress[sid]["context"],
                 "compactions": len(done),
                 "last_compaction": {
                     "at": datetime.fromtimestamp(compacted["ts_epoch"], timezone.utc).isoformat(),

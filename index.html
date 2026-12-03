@@ -284,6 +284,13 @@ main { transition: opacity .15s ease; }
         </div>
     </section>
 
+    <section id="branches-section" hidden>
+        <div class="card">
+            <div class="section-head"><h2>By branch</h2><span class="note" id="branches-note"></span></div>
+            <div class="wrap"><table id="branches-table"></table></div>
+        </div>
+    </section>
+
     <section id="hosts-section" hidden>
         <div class="card">
             <div class="section-head"><h2>By machine</h2><span class="note">Transcript window only</span></div>
@@ -809,7 +816,24 @@ function renderTiles(snap) {
             : `${fmtInt(r.sessions)} sessions · ${fmtTokens(r.sidechain_tokens)} in subagents`));
 }
 
-function sessionCard(s, showCost, showHost) {
+// Shared by both session lists, so a session on each reads the same.
+function contextCell(s, mark) {
+    const fill = mark.tokens ? s.context / mark.tokens : 0;
+    const track = el("div", { class: "bar-track" });
+    track.appendChild(el("div", {
+        class: "bar-fill",
+        style: `width:${Math.min(100, Math.max(1.5, fill * 100)).toFixed(1)}%; background:var(${severity(fill * 100)})`
+    }));
+    const of = mark.handoff ? `the ${fmtTokens(mark.tokens)} handoff mark` : fmtTokens(mark.tokens);
+    return el("div", {}, [
+        el("span", { text: "Context now" }),
+        el("b", { text: fmtTokens(s.context) }),
+        el("small", { text: `${Math.round(fill * 100)}% of ${of}` }),
+        track
+    ]);
+}
+
+function sessionCard(s, showCost, showHost, mark) {
     const card = el("div", { class: "card" });
     const top = el("div", { class: "session-top" });
     top.appendChild(el("span", { class: "dot" + (s.active ? " live" : "") }));
@@ -824,6 +848,7 @@ function sessionCard(s, showCost, showHost) {
     card.appendChild(top);
 
     const grid = el("div", { class: "session-grid" });
+    grid.appendChild(contextCell(s, mark));
     const cells = [
         ["Tokens", fmtTokens(s.tokens)],
         ["Turns", fmtInt(s.turns)],
@@ -875,10 +900,10 @@ function renderLiveSessions(snap) {
     age.textContent = summary;
 
     const multi = machineCount(snap) > 1;
-    for (const s of list) host.appendChild(sessionCard(s, snap.cost_enabled, multi));
+    for (const s of list) host.appendChild(sessionCard(s, snap.cost_enabled, multi, snap.context_mark));
 }
 
-function longSessionCard(s, showCost, showHost) {
+function longSessionCard(s, showCost, showHost, mark) {
     const card = el("div", { class: "card" });
     const top = el("div", { class: "session-top" });
     const dot = { busy: " live", blocked: " blocked" }[s.status] || "";
@@ -901,18 +926,7 @@ function longSessionCard(s, showCost, showHost) {
     }
 
     const grid = el("div", { class: "session-grid" });
-    const fill = s.context_window ? s.context / s.context_window : 0;
-    const track = el("div", { class: "bar-track" });
-    track.appendChild(el("div", {
-        class: "bar-fill",
-        style: `width:${Math.min(100, Math.max(1.5, fill * 100)).toFixed(1)}%; background:var(${severity(fill * 100)})`
-    }));
-    grid.appendChild(el("div", {}, [
-        el("span", { text: "Context now" }),
-        el("b", { text: fmtTokens(s.context) }),
-        el("small", { text: `${Math.round(fill * 100)}% of ${fmtTokens(s.context_window)}` }),
-        track
-    ]));
+    grid.appendChild(contextCell(s, mark));
     const c = s.last_compaction;
     grid.appendChild(el("div", {}, [
         el("span", { text: "Compactions" }),
@@ -966,7 +980,7 @@ function renderLongSessions(snap) {
     document.getElementById("long-note").textContent =
         `background, handoff and compacted sessions · ${open} open · ended ones follow the filters`;
     const multi = machineCount(snap) > 1;
-    for (const s of list) host.appendChild(longSessionCard(s, snap.cost_enabled, multi));
+    for (const s of list) host.appendChild(longSessionCard(s, snap.cost_enabled, multi, snap.context_mark));
 }
 
 function renderDailyExtras(snap) {
@@ -1116,27 +1130,31 @@ function renderModels(snap) {
         : "transcript window";
 }
 
-function renderProjects(snap) {
-    const table = document.getElementById("projects-table");
+// One row per project, machine or branch: the same table in each of those cards.
+function breakdownTable(id, rows, key, label, cost) {
+    const table = document.getElementById(id);
     table.textContent = "";
-    const cost = snap.cost_enabled;
-    const head = ["Project", "Share", "Tokens", "Sessions", "Requests"];
+    const head = [label, "Share", "Tokens", "Sessions", "Requests"];
     if (cost) head.push("API-equivalent");
     table.appendChild(el("thead", {}, [el("tr", {}, head.map((h, i) =>
         el("th", { class: i >= 2 ? "num" : "", text: h })))]));
-    const top = Math.max(...snap.projects.map(p => p.tokens), 1);
+    const top = Math.max(...rows.map(r => r.tokens), 1);
     const body = el("tbody");
-    for (const p of snap.projects) {
+    for (const r of rows) {
         const row = el("tr");
-        row.appendChild(el("td", { class: "name", text: p.project }));
-        row.appendChild(barCell(p.tokens / top));
-        row.appendChild(el("td", { class: "num", text: fmtInt(p.tokens) }));
-        row.appendChild(el("td", { class: "num", text: fmtInt(p.sessions) }));
-        row.appendChild(el("td", { class: "num", text: fmtInt(p.requests) }));
-        if (cost) row.appendChild(el("td", { class: "num", text: fmtUSD(p.cost) }));
+        row.appendChild(el("td", { class: "name", text: r[key] }));
+        row.appendChild(barCell(r.tokens / top));
+        row.appendChild(el("td", { class: "num", text: fmtInt(r.tokens) }));
+        row.appendChild(el("td", { class: "num", text: fmtInt(r.sessions) }));
+        row.appendChild(el("td", { class: "num", text: fmtInt(r.requests) }));
+        if (cost) row.appendChild(el("td", { class: "num", text: fmtUSD(r.cost) }));
         body.appendChild(row);
     }
     table.appendChild(body);
+}
+
+function renderProjects(snap) {
+    breakdownTable("projects-table", snap.projects, "project", "Project", snap.cost_enabled);
 }
 
 function renderHosts(snap) {
@@ -1145,27 +1163,18 @@ function renderHosts(snap) {
     const section = document.getElementById("hosts-section");
     section.hidden = machineCount(snap) < 2;
     if (section.hidden) return;
+    breakdownTable("hosts-table", snap.hosts, "host", "Machine", snap.cost_enabled);
+}
 
-    const table = document.getElementById("hosts-table");
-    table.textContent = "";
-    const cost = snap.cost_enabled;
-    const head = ["Machine", "Share", "Tokens", "Sessions", "Requests"];
-    if (cost) head.push("API-equivalent");
-    table.appendChild(el("thead", {}, [el("tr", {}, head.map((h, i) =>
-        el("th", { class: i >= 2 ? "num" : "", text: h })))]));
-    const top = Math.max(...snap.hosts.map(m => m.tokens), 1);
-    const body = el("tbody");
-    for (const m of snap.hosts) {
-        const row = el("tr");
-        row.appendChild(el("td", { class: "name", text: m.host }));
-        row.appendChild(barCell(m.tokens / top));
-        row.appendChild(el("td", { class: "num", text: fmtInt(m.tokens) }));
-        row.appendChild(el("td", { class: "num", text: fmtInt(m.sessions) }));
-        row.appendChild(el("td", { class: "num", text: fmtInt(m.requests) }));
-        if (cost) row.appendChild(el("td", { class: "num", text: fmtUSD(m.cost) }));
-        body.appendChild(row);
-    }
-    table.appendChild(body);
+function renderBranches(snap) {
+    const section = document.getElementById("branches-section");
+    section.hidden = !snap.branches.length;
+    if (section.hidden) return;
+    document.getElementById("branches-note").textContent = "Transcript window only"
+        + (snap.default_branch_tokens
+            ? ` · main, master and no branch: ${fmtTokens(snap.default_branch_tokens)} tokens, not listed`
+            : "");
+    breakdownTable("branches-table", snap.branches, "branch", "Branch", snap.cost_enabled);
 }
 
 function renderSessions(snap) {
@@ -1271,6 +1280,7 @@ function render(snap) {
     renderMonthly(snap.monthly);
     renderModels(snap);
     renderProjects(snap);
+    renderBranches(snap);
     renderHosts(snap);
     renderSessions(snap);
     const machines = machineCount(snap);

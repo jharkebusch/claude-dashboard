@@ -193,6 +193,14 @@ are still real spend, so they stay in every total and appear in the sessions
 table marked `auto`. The signal is the `entrypoint` each transcript records —
 `cli` for a session you type in, `sdk-py` for one a plugin started.
 
+Each of those cards also shows the context the session carries now, the same
+figure the **Long sessions** cards read (below). With `handoff_tokens` set, both
+lists measure it against that mark instead of the context window — the point at
+which you hand a session off to a fresh one — so a window that needs a handoff
+soon shows it on the page rather than only in the session itself. The sum is the
+last main-thread request's input plus cache reads and writes, which is what a
+hook watching the transcript would measure.
+
 **Long sessions** is for the sessions that are hard to find again: background
 sessions (`claude --bg`, which records `sessionKind: "bg"`), sessions started
 from a handoff, and any session that has been compacted. A session its machine
@@ -201,7 +209,7 @@ from the transcript:
 
 - the context it is carrying now — the prompt size of its last main-thread
   request, or what it was compacted to when a compaction is newer — against
-  `context_window`
+  `handoff_tokens`, or `context_window` when no handoff mark is set
 - its compactions, from the `compact_boundary` records (size before and after,
   manual or automatic)
 - Claude Code's own latest away summary, the PRs it opened, its Remote Control
@@ -214,6 +222,19 @@ get back in: `claude attach <id>` while it runs in the background,
 given (`--name`, `/rename`) is shown over the generated title everywhere on the
 page, since that is what `/resume` and `claude attach` show. Subagent records
 carry their parent's session id and are ignored for all of this.
+
+**By branch** is the closest the transcripts come to what a piece of work cost.
+Cost per pull request is not there to be had: Claude Code records a link only for
+GitHub PRs, and a session that opens one often opens several, so a session's cost
+has no single PR to land on. Every request does record the git branch it ran on,
+whatever the host. Rows are keyed on the branch name alone, because a session in a
+worktree is labelled by its folder (`server`, `web`), so one branch would
+otherwise split across several project names; the price is that two repositories
+with a same-named branch share a row. `main`, `master` and a detached `HEAD` are
+not one piece of work, so they are totalled in the card's note instead of listed.
+Some work done inside a worktree is recorded under `main` all the same, and that
+part never reaches its branch. The card follows the range, project and machine filters, so
+a branch older than the range shows only the spend inside it.
 
 **By hour** puts today's bars against the day you usually have, on one shared
 scale. The baseline is a mean over *active* days — days you used Claude at all —
@@ -312,7 +333,8 @@ recovery is picked up on its own; **Refresh** forces the question immediately.
 | `limits_refresh_seconds` | How often the account endpoint is called. Default 300, floored at 120 — it rate-limits, and the reset times it returns only move once every few hours. |
 | `show_cost` | Show or hide every cost figure |
 | `default_range` | Range selected on load |
-| `context_window` | Tokens the **Long sessions** cards measure a session's current context against (default 1,000,000) |
+| `context_window` | Tokens the session cards measure a session's current context against when `handoff_tokens` is not set (default 1,000,000) |
+| `handoff_tokens` | Context size at which you hand a session off. When set, the **Current** and **Long sessions** cards measure context against it; `0` or absent keeps `context_window` |
 | `series_colors` | Fixed model → colour map for the stacked chart |
 
 ### About `series_colors`
