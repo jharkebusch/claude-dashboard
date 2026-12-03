@@ -115,7 +115,7 @@ Settings go in `~/.config/claude-dashboard-sync.env`:
 | `DASHBOARD_REMOTE_ROOT` | `/srv/data/claude-dashboard/hosts` | the directory of machines on it |
 | `DASHBOARD_MACHINE` | `hostname -s` | this machine's name, and its directory |
 | `DASHBOARD_SYNC_CREDENTIALS` | `0` | also copy `.credentials.json` — see below |
-| `DASHBOARD_SYNC_AGENTS` | `1` | also upload `claude agents --json` as `agents.json`, the live status on the **Long sessions** cards |
+| `DASHBOARD_SYNC_AGENTS` | `1` | also upload `claude agents --json` as `agents.json`, the live status in the **Long sessions** table |
 | `DASHBOARD_CLAUDE_BIN` | `~/.local/bin/claude` | the Claude Code binary that list comes from. An absolute path, because a systemd user unit has no `~/.local/bin` on its `PATH`. |
 
 It never passes `--delete`. Claude Code prunes transcripts after about a month
@@ -206,7 +206,7 @@ table marked `auto`. The signal is the `entrypoint` each transcript records —
 `cli` for a session you type in, `sdk-py` for one a plugin started.
 
 Each of those rows also shows the context the session carries now, the same
-figure the **Long sessions** cards read (below). With `handoff_tokens` set, both
+figure the **Long sessions** table reads (below). With `handoff_tokens` set, both
 lists measure it against that mark instead of the context window — the point at
 which you hand a session off to a fresh one — so a window that needs a handoff
 soon shows it on the page rather than only in the session itself. The sum is the
@@ -216,7 +216,7 @@ hook watching the transcript would measure.
 **Long sessions** is for the sessions that are hard to find again: background
 sessions (`claude --bg`, which records `sessionKind: "bg"`), sessions started
 from a handoff, and any session that has been compacted. A session its machine
-reports open is always listed; ended ones follow the filters. Each card reads,
+reports open is always listed; ended ones follow the filters. Each row reads,
 from the transcript:
 
 - the context it is carrying now — the prompt size of its last main-thread
@@ -230,7 +230,9 @@ from the transcript:
 and, from that machine's `agents.json`, whether it is still open and in what
 state, in the CLI's own words (`busy`, `idle`, `blocked`). That decides how to
 get back in: `claude attach <id>` while it runs in the background,
-`cd <dir> && claude --resume <id>` once it has ended. A name the session was
+`cd <dir> && claude --resume <id>` once it has ended. The row itself shows the
+context and the number of compactions; the arrow at its start opens the rest,
+the command to get back in included. A name the session was
 given (`--name`, `/rename`) is shown over the generated title everywhere on the
 page, since that is what `/resume` and `claude attach` show. Subagent records
 carry their parent's session id and are ignored for all of this.
@@ -345,7 +347,7 @@ recovery is picked up on its own; **Refresh** forces the question immediately.
 | `limits_refresh_seconds` | How often the account endpoint is called. Default 300, floored at 120 — it rate-limits, and the reset times it returns only move once every few hours. |
 | `show_cost` | Show or hide every cost figure |
 | `default_range` | Range selected on load |
-| `context_window` | Tokens the session cards measure a session's current context against when `handoff_tokens` is not set (default 1,000,000) |
+| `context_window` | Tokens the session tables measure a session's current context against when `handoff_tokens` is not set (default 1,000,000) |
 | `handoff_tokens` | Context size at which you hand a session off. When set, **Running sessions** and **Long sessions** measure context against it; `0` or absent keeps `context_window` |
 | `series_colors` | Optional model → colour pins that win over the automatic colours (below) |
 
