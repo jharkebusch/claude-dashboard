@@ -969,6 +969,10 @@ function renderLiveSessions(snap) {
     table.appendChild(body);
 }
 
+// A background session reports its task state (working, done, blocked), any
+// other session its process status (busy, idle); the server prefers the state.
+const STATUS_DOT = { working: " live", busy: " live", blocked: " blocked" };
+
 // One row per session; its toggle opens a second row with what does not fit a column.
 function longRows(s, showCost, showHost, mark, span) {
     const idle = (Date.now() - new Date(s.end).getTime()) / 1000;
@@ -991,7 +995,7 @@ function longRows(s, showCost, showHost, mark, span) {
     }, [chevron]);
 
     const row = el("tr", {}, [
-        sessionCell({ busy: " live", blocked: " blocked" }[s.status] || "", title, where.filter(Boolean).join(" · "), toggle),
+        sessionCell(STATUS_DOT[s.status] || "", title, where.filter(Boolean).join(" · "), toggle),
         contextCell(s, mark)
     ]);
     const cells = [

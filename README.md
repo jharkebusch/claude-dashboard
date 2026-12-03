@@ -228,7 +228,8 @@ from the transcript:
   link and the handoff file it was started from
 
 and, from that machine's `agents.json`, whether it is still open and in what
-state, in the CLI's own words (`busy`, `idle`, `blocked`). That decides how to
+state, in the CLI's own words: `working`, `done` or `blocked` for a background
+session, `busy` or `idle` for any other. That decides how to
 get back in: `claude attach <id>` while it runs in the background,
 `cd <dir> && claude --resume <id>` once it has ended. The row itself shows the
 context and the number of compactions; the arrow at its start opens the rest,
