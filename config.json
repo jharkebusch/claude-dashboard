@@ -18,11 +18,6 @@
   "local_host": "",
   "limits_host": "",
 
-  "_series_colors": "Fixed model -> colour map for the stacked daily chart. Any model not listed here is grouped into 'Other'. These four hexes are the one 4-colour subset of the palette that clears every colour-blindness and contrast gate on the dark surface at all pair distances — re-validate before changing them.",
-  "series_colors": {
-    "claude-opus-5": "#3987e5",
-    "claude-opus-4-8": "#c98500",
-    "claude-fable-5": "#d55181",
-    "claude-opus-4-7": "#008300"
-  }
+  "_series_colors": "Optional pins: model -> colour, which win over the automatic colours. Without a pin, the eight most recently used models each hold one of eight colours and keep it; every other model is grouped into 'Other'. A pinned colour leaves the automatic palette, so a pin on a model you no longer use leaves fewer colours for the rest.",
+  "series_colors": {}
 }

@@ -44,6 +44,11 @@ CONFIG["port"] = int(os.environ.get("DASHBOARD_PORT", CONFIG["port"]))
 DATA = Path(os.environ.get("DATA_DIR", str(BASE / "data")))
 
 RANGES = {"24h": 1, "7d": 7, "30d": 30, "90d": 90, "all": None}
+# Automatic model colours, in the order that keeps each neighbour apart on the
+# dark surface under every colour-blindness simulation. Pairs further apart are
+# not all safe (orange and red, amber and orange), and in a stacked bar any two
+# models can touch; the legend, tooltip and data table name every model.
+PALETTE = ["#3987e5", "#e76624", "#00a888", "#c98500", "#d55181", "#008300", "#9887ef", "#eb6263"]
 OTHER_COLOR = "#8a8a86"
 SESSION_WINDOW = timedelta(hours=5)
 WEEK_WINDOW = timedelta(days=7)
@@ -187,10 +192,47 @@ def parse_iso(value):
         return None
 
 
-def build_model_list(totals_by_model):
+def model_colors():
+    """{model: colour} for the models that have one; every other model is Other.
+
+    New models ship every few weeks, so a fixed map drifts to grey. Instead the
+    most recently used models each hold one palette colour: a model takes a free
+    one when it first appears and keeps it until it drops out of that group. It
+    is worked out over all requests, never the filtered ones, so a filter never
+    repaints a model. The assignment is stored rather than derived from first
+    use, because a machine that syncs late adds older rows and would reorder it.
+    Pins in `series_colors` win, and their colours leave the automatic palette.
+    """
+    pins = CONFIG.get("series_colors") or {}
+    free = [c for c in PALETTE if c not in pins.values()]
+    with _db_lock:
+        used = [
+            r for r in DB.execute(
+                "SELECT model, MIN(ts_epoch) AS first FROM requests"
+                " GROUP BY model ORDER BY MAX(ts_epoch) DESC"
+            ).fetchall()
+            if r["model"] not in pins
+        ][:len(free)]
+        row = DB.execute("SELECT value FROM meta WHERE key = 'model_colors'").fetchone()
+        held = json.loads(row["value"]) if row else {}
+        recent = {r["model"] for r in used}
+        kept = {m: c for m, c in held.items() if m in recent and c in free}
+        spare = [c for c in free if c not in kept.values()]
+        newcomers = sorted((r for r in used if r["model"] not in kept), key=lambda r: r["first"])
+        colors = {**kept, **{r["model"]: c for r, c in zip(newcomers, spare)}}
+        if colors != held:
+            DB.execute(
+                "INSERT INTO meta VALUES ('model_colors', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(colors),),
+            )
+            DB.commit()
+    return {**colors, **pins}
+
+
+def build_model_list(totals_by_model, colors):
     """Shape {model: {input, output, cache_read, cache_write, requests}} into the
     rows the page renders, largest first."""
-    colors = CONFIG.get("series_colors", {})
     grand_total = sum(
         v["input"] + v["output"] + v["cache_read"] + v["cache_write"]
         for v in totals_by_model.values()
@@ -425,6 +467,8 @@ def build_snapshot(range_key, project, host):
     params.extend(filter_params)
     scope = " AND ".join(where)
 
+    colors = model_colors()
+
     # Per-model totals for the selected range.
     models = build_model_list(
         {
@@ -438,7 +482,8 @@ def build_snapshot(range_key, project, host):
             for r in query(
                 f"SELECT model, {TOKEN_SUM} FROM requests WHERE {scope} GROUP BY model", params
             )
-        }
+        },
+        colors,
     )
 
     totals_row = query(f"SELECT {TOKEN_SUM} FROM requests WHERE {scope}", params)[0]
@@ -473,7 +518,7 @@ def build_snapshot(range_key, project, host):
     per_host = host_scalars()
     meta = merged_meta(per_host)
     lifetime = lifetime_models(per_host)
-    lifetime_list = build_model_list(lifetime)
+    lifetime_list = build_model_list(lifetime, colors)
     transcript_first = query("SELECT MIN(ts_epoch) AS e FROM requests")[0]["e"]
     totals = {
         "tokens": sum(m["tokens"] for m in lifetime_list),
