@@ -335,15 +335,35 @@ recovery is picked up on its own; **Refresh** forces the question immediately.
 | `default_range` | Range selected on load |
 | `context_window` | Tokens the session cards measure a session's current context against when `handoff_tokens` is not set (default 1,000,000) |
 | `handoff_tokens` | Context size at which you hand a session off. When set, the **Current** and **Long sessions** cards measure context against it; `0` or absent keeps `context_window` |
-| `series_colors` | Fixed model → colour map for the stacked chart |
+| `series_colors` | Optional model → colour pins that win over the automatic colours (below) |
 
-### About `series_colors`
+### Model colours
 
-Those four hexes are the one four-colour subset of the palette that passes every
-colour-blindness and contrast check on the dark surface at all pair distances, so
-the stacked chart stays readable. Models not listed are drawn as a neutral "Other"
-and still appear individually in the table below the chart. If you swap a colour,
-re-validate rather than picking by eye.
+Colours are assigned automatically, so a model that ships next month gets one
+instead of the grey "Other". The eight most recently used models each hold one of
+eight colours (`PALETTE` in `serve.py`): a model takes a free colour when it first
+appears and keeps it until eight other models have been used more recently, and
+then the newcomer takes its colour. Everything else is "Other", and still appears
+by name in the by-model table and the daily chart's tooltip.
+
+The palette's order keeps each pair of neighbours apart on the dark surface under
+every colour-blindness check. Pairs further apart are not all safe: orange and red
+are hard to tell apart even with normal vision, and amber and orange with
+red-green colour blindness. In a stacked bar any two models can touch, so such a
+pair can end up side by side; the legend, the tooltip and the data table name
+every model. Only four colours pass against every pair, which left most of a long
+range grey, so eight was chosen over four. If you change the palette, re-validate
+rather than picking by eye.
+
+The assignment is worked out over all requests, never the filtered ones, so a
+filter never repaints a model. It is kept in the database (`meta`, key
+`model_colors`) rather than derived from first use, because a machine that syncs
+late adds older rows that would reorder a derived one. Rebuilding the database
+assigns the colours afresh.
+
+`series_colors` pins a model to a colour and wins over the automatic slot. A
+pinned colour leaves the automatic palette, so pinning a model you no longer use
+leaves fewer colours for the rest.
 
 ## Files
 
