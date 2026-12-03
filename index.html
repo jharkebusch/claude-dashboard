@@ -7,25 +7,28 @@
 <style>
 :root {
     color-scheme: dark;
-    --page: #0d0d0d;
-    --surface: #1a1a19;
-    --ink: #ffffff;
+    --page: #0c0c0c;
+    --surface: #161615;
+    --ink: #f4f3ee;
     --ink-2: #c3c2b7;
-    --muted: #898781;
+    --muted: #8f8d86;
     --grid: #2c2c2a;
     --axis: #383835;
-    --border: rgba(255, 255, 255, 0.10);
+    --border: rgba(255, 255, 255, 0.08);
+    --hairline: rgba(255, 255, 255, 0.07);
+    --row-line: rgba(255, 255, 255, 0.06);
     --accent: #3987e5;
     --good: #0ca30c;
     --warning: #fab219;
     --serious: #ec835a;
     --critical: #d03b3b;
-    --radius: 10px;
-    --gap: 16px;
+    --radius: 12px;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 * { box-sizing: border-box; }
+/* Sections and cards set their own display, which would otherwise beat `hidden`. */
+[hidden] { display: none !important; }
 
 body {
     margin: 0;
@@ -36,120 +39,139 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
-main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
-
-h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
-h2 { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: 0.02em; text-transform: uppercase; color: var(--ink-2); }
-
-.head {
-    display: flex; align-items: baseline; justify-content: space-between;
-    gap: 16px; flex-wrap: wrap; margin-bottom: 20px;
+a { color: var(--ink-2); }
+a:hover { color: var(--ink); }
+button:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
 }
-.head-meta { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
 
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; }
+main { max-width: 1200px; margin: 0 auto; padding: 0 24px 80px; display: flex; flex-direction: column; gap: 48px; }
+
+h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+h3 { font-size: 14px; font-weight: 600; margin: 0; }
+
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 32px; }
+.head-meta { color: var(--ink-2); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
 .dot.live { background: var(--good); box-shadow: 0 0 0 3px rgba(12, 163, 12, 0.18); }
+.dot.blocked { background: var(--warning); box-shadow: 0 0 0 3px rgba(250, 178, 25, 0.18); }
 
-.card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 16px 18px;
-}
-
-section { margin-bottom: 22px; }
-.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.head-actions { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+section, .stack { display: flex; flex-direction: column; gap: 16px; }
+.stack { gap: 10px; }
+.group-head, .title-line { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.group-head.spread { align-items: center; justify-content: space-between; gap: 12px 16px; }
+.filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .note { color: var(--muted); font-size: 12px; }
 
-.ghost-button {
-    appearance: none; background: var(--surface); color: var(--ink-2);
-    border: 1px solid var(--border); border-radius: 7px;
-    font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.card.flush { overflow: hidden; }
+.card.pad { padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.card-head.inset { padding: 16px 20px 12px; }
+.card-head.tight { padding: 14px 20px; align-items: center; }
+.card-head.tabs { padding: 14px 20px 12px; align-items: center; }
+.title-line.center { align-items: center; }
+.head-actions { display: flex; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+
+.icon-btn {
+    appearance: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border);
+    background: transparent; color: var(--ink-2); cursor: pointer;
 }
-.ghost-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
-.ghost-button:disabled { opacity: .5; cursor: default; }
+.icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); color: var(--ink); }
+.icon-btn:disabled { opacity: .5; cursor: default; }
 
-/* --- limits ------------------------------------------------------------- */
+.more {
+    appearance: none; display: block; width: 100%; text-align: left;
+    background: transparent; border: 0; border-top: 1px solid var(--row-line);
+    color: var(--muted); font: inherit; font-size: 12px; padding: 11px 20px; cursor: pointer;
+}
+.more:hover { color: var(--ink-2); background: rgba(255, 255, 255, 0.03); }
+.more.boxed { width: fit-content; border: 1px solid var(--border); border-radius: 9px; padding: 7px 14px; }
 
-.limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--gap); }
+/* --- strips: one card split by hairlines ----------------------------------- */
+
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); margin-left: -1px; }
+.split > div { box-shadow: inset 1px 0 0 var(--hairline); padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 6px; }
+.limits { border-top: 1px solid var(--hairline); }
+.limits > div { gap: 12px; }
 .limit-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .limit-label span:first-child { color: var(--ink-2); font-size: 13px; }
-.limit-pct { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
-.meter { height: 8px; border-radius: 4px; overflow: hidden; margin: 10px 0 8px; }
-.meter > div { height: 100%; border-radius: 0 4px 4px 0; transition: width .4s ease; }
-.limit-foot { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
-.limit-foot b { color: var(--ink-2); font-weight: 500; }
+.limit-foot { display: flex; flex-direction: column; gap: 2px; }
+.big { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.limit-label .big { line-height: 1; }
+
+.track { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.fill { height: 100%; border-radius: 0 3px 3px 0; background: var(--accent); transition: width .4s ease; }
 
 /* --- filters ------------------------------------------------------------ */
 
-.filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
-.segmented { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+.segmented { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
 .segmented button {
-    appearance: none; border: 0; background: transparent; color: var(--ink-2);
-    font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; cursor: pointer;
+    appearance: none; border: 0; background: transparent; color: #a19f98;
+    font: inherit; font-size: 13px; height: 30px; padding: 0 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
 }
-.segmented button:hover { background: rgba(255, 255, 255, 0.05); color: var(--ink); }
-.segmented button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); color: var(--ink); font-weight: 600; }
+.segmented button:hover { color: var(--ink); }
+@media (max-width: 480px) { .segmented button { padding: 0 8px; } }
+.segmented button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.10); color: var(--ink); font-weight: 600; }
 select {
-    appearance: none; background: var(--surface); color: var(--ink-2);
-    border: 1px solid var(--border); border-radius: 8px; padding: 6px 30px 6px 10px;
-    font: inherit; font-size: 13px; cursor: pointer;
+    appearance: none; -webkit-appearance: none; height: 38px; padding: 0 34px 0 12px;
+    border-radius: 9px; border: 1px solid var(--border); background-color: var(--surface);
+    color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer;
     background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-    background-position: calc(100% - 15px) 14px, calc(100% - 10px) 14px;
-    background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+    background-position: calc(100% - 17px) 16px, calc(100% - 12px) 16px;
+    background-size: 5px 5px; background-repeat: no-repeat;
 }
 select:hover { color: var(--ink); }
+/* A select is as wide as its longest option, and project names run long. */
+#project { max-width: 180px; }
 
-/* --- tiles -------------------------------------------------------------- */
+/* --- sessions ----------------------------------------------------------- */
 
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--gap); }
-.tile-label { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
-.tile-value { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
-.tile-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
-.tile.hero { grid-column: span 2; }
-.tile.hero .tile-value { font-size: 52px; letter-spacing: -0.03em; }
-@media (max-width: 640px) { .tile.hero { grid-column: span 1; } .tile.hero .tile-value { font-size: 38px; } }
-
-/* --- session ------------------------------------------------------------ */
-
-.session-list { display: grid; gap: var(--gap); }
-.session-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
-.session-title { font-size: 15px; font-weight: 600; }
-.session-path { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.session-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px; margin-top: 14px; }
-.session-grid div span { display: block; color: var(--muted); font-size: 11px; }
-.session-grid div b { font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; }
+.who { display: flex; align-items: center; gap: 12px; padding-left: 4px; }
+.who > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.clip { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 44ch; }
+.ctx { display: flex; flex-direction: column; gap: 6px; min-width: 110px; }
 
 .chip {
-    display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2);
-    background: rgba(255, 255, 255, 0.06); border-radius: 20px; padding: 2px 9px;
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06); font-size: 12px; color: var(--ink-2); white-space: nowrap;
 }
-.swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
-.swatch.line { width: 12px; height: 2px; border-radius: 1px; }
-.chip.auto { font-size: 10px; padding: 1px 7px; margin-left: 8px; color: var(--muted); }
+.chip.auto { height: 18px; font-size: 11px; margin-left: 8px; color: var(--muted); }
 
-.dot.blocked { background: var(--warning); box-shadow: 0 0 0 3px rgba(250, 178, 25, 0.18); }
-.session-grid div small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
-.session-grid .bar-track { margin-top: 6px; }
-.long-summary { color: var(--ink-2); font-size: 13px; margin: 10px 0 0; max-width: 90ch; }
+.long-list { display: grid; gap: 16px; }
+.long { padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+.long-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.long-title { font-size: 15px; font-weight: 600; }
+.long-top .push { margin-left: auto; }
+.long-where { display: flex; flex-direction: column; gap: 6px; margin-top: -8px; overflow-wrap: anywhere; }
+.long-summary { margin: 0; max-width: 80ch; font-size: 13px; color: var(--ink-2); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 16px 20px; }
+.stats > div { display: flex; flex-direction: column; gap: 3px; }
+.stats > .wide { grid-column: span 2; }
+.stats b { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stats b .note { font-weight: 400; }
+.stats .track { margin-top: 6px; }
 .long-foot {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
-    margin-top: 14px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    padding-top: 14px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); overflow-wrap: anywhere;
 }
-.long-foot a { color: var(--ink-2); }
-.long-foot a:hover { color: var(--ink); }
 .cmd {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
     color: var(--ink); background: rgba(255, 255, 255, 0.06); border-radius: 6px;
-    padding: 3px 8px; user-select: all; overflow-wrap: anywhere;
+    padding: 4px 8px; user-select: all; overflow-wrap: anywhere;
 }
 
 /* --- charts ------------------------------------------------------------- */
 
-.legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 16px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; }
 .legend:empty { display: none; }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
+.swatch.line { width: 12px; height: 2px; border-radius: 1px; }
 .chart { width: 100%; display: block; }
 .chart text { font-size: 11px; fill: var(--muted); }
 .chart .hit { fill: transparent; cursor: pointer; outline: none; }
@@ -158,30 +180,47 @@ select:hover { color: var(--ink); }
 .chart .hit:focus-visible { fill: rgba(255, 255, 255, 0.045); }
 .chart .peak-label { fill: var(--ink-2); font-weight: 600; }
 
-details { margin-top: 12px; }
 summary { color: var(--muted); font-size: 12px; cursor: pointer; width: fit-content; }
 summary:hover { color: var(--ink-2); }
+details table { margin-top: 8px; }
+
+.history { padding: 20px; display: flex; flex-wrap: wrap; gap: 28px 40px; }
+.lifetime { flex: 1 1 220px; max-width: 280px; display: flex; flex-direction: column; gap: 24px; }
+.lifetime > div { display: flex; flex-direction: column; gap: 6px; }
+.hero { font-size: 44px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.lifetime .big { font-size: 22px; }
+.monthly { flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.footnote { margin: 0; max-width: 90ch; line-height: 1.6; }
 
 /* --- tables ------------------------------------------------------------- */
 
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
-tbody tr:last-child td { border-bottom: 0; }
-tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-td.name { color: var(--ink); }
-.bar-cell { width: 34%; min-width: 90px; }
-.bar-track { background: rgba(255, 255, 255, 0.07); height: 8px; border-radius: 4px; overflow: hidden; }
-.bar-fill { height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
 .wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--ink-2); }
+th, td { text-align: left; padding: 11px 6px; border-top: 1px solid var(--row-line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 400; font-size: 12px; border-top: 0; padding-top: 8px; padding-bottom: 8px; }
+th:first-child, td:first-child { padding-left: 20px; }
+th:last-child, td:last-child { padding-right: 20px; }
+details th, details td { padding: 7px 12px 7px 0; }
+#sessions-table .clip { max-width: 30ch; }
+#sessions-table td:nth-child(2) .clip { max-width: 24ch; }
+details th:first-child, details td:first-child { padding-left: 0; }
+tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.name { color: var(--ink); }
 .muted { color: var(--muted); }
+.wide-table { min-width: 1100px; }
+.models-table { min-width: 900px; }
+.breakdown-table { min-width: 760px; }
+.bar-cell { width: 30%; min-width: 120px; }
+.bar { display: flex; align-items: center; gap: 10px; }
+.bar .track { flex: 1; }
+.share { width: 36px; }
 
 /* --- tooltip ------------------------------------------------------------ */
 
 #tip {
     position: fixed; z-index: 40; pointer-events: none; opacity: 0;
-    background: #232321; border: 1px solid var(--border); border-radius: 8px;
+    background: #232321; border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 8px;
     padding: 9px 11px; font-size: 12px; color: var(--ink-2);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); max-width: 260px;
     transition: opacity .12s ease;
@@ -199,125 +238,134 @@ main { transition: opacity .15s ease; }
 </head>
 <body>
 <main>
-    <div class="head">
+    <header class="head">
         <h1>Claude usage</h1>
         <div class="head-meta"><span class="dot" id="live-dot"></span><span id="updated">connecting…</span></div>
-    </div>
+    </header>
 
-    <section>
-        <div class="section-head">
-            <h2>Plan limits</h2>
-            <div class="head-actions">
-                <span class="note" id="limits-note"></span>
-                <button type="button" id="refresh-limits" class="ghost-button">Refresh</button>
+    <section aria-labelledby="now-h">
+        <div class="group-head">
+            <h2 id="now-h">Now</h2>
+            <span class="note">Live · the filters below don't apply</span>
+        </div>
+
+        <div class="card flush">
+            <div class="card-head tight">
+                <h3>Plan limits</h3>
+                <div class="head-actions">
+                    <span class="note" id="limits-note"></span>
+                    <button type="button" id="refresh-limits" class="icon-btn" aria-label="Refresh plan limits" title="Refresh plan limits">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"></path><path d="M20 4v4.5h-4.5"></path></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="split limits" id="limits"></div>
+        </div>
+
+        <div class="card flush">
+            <div class="card-head inset"><h3>Running sessions</h3><span class="note" id="session-age"></span></div>
+            <div class="wrap"><table id="session-table" class="wide-table"></table></div>
+            <button type="button" class="more" id="live-more" hidden></button>
+        </div>
+
+        <div class="stack" id="long-section" hidden>
+            <div class="card-head"><h3>Long sessions</h3><span class="note" id="long-note"></span></div>
+            <div class="long-list" id="long-sessions"></div>
+            <button type="button" class="more boxed" id="long-more" hidden></button>
+        </div>
+    </section>
+
+    <section aria-labelledby="range-h">
+        <div class="group-head spread">
+            <div class="title-line">
+                <h2 id="range-h">Last 30 days</h2>
+                <span class="note">Everything in this section follows the filters</span>
+            </div>
+            <div class="filters">
+                <div class="segmented" id="ranges" role="group" aria-label="Time range"></div>
+                <select id="project" aria-label="Project"></select>
+                <select id="host" aria-label="Machine" hidden></select>
             </div>
         </div>
-        <div class="limits" id="limits"></div>
-    </section>
 
-    <div class="filters">
-        <div class="segmented" id="ranges" role="group" aria-label="Time range"></div>
-        <select id="project" aria-label="Project"></select>
-        <select id="host" aria-label="Machine" hidden></select>
-        <span class="note" id="scope-note"></span>
-    </div>
+        <div class="card flush"><div class="split" id="tiles"></div></div>
 
-    <section>
-        <div class="tiles" id="tiles"></div>
-    </section>
-
-    <section>
-        <div class="section-head"><h2 id="session-heading">Current session</h2><span class="note" id="session-age"></span></div>
-        <div class="session-list" id="session"></div>
-    </section>
-
-    <section id="long-section" hidden>
-        <div class="section-head"><h2>Long sessions</h2><span class="note" id="long-note"></span></div>
-        <div class="session-list" id="long-sessions"></div>
-    </section>
-
-    <section>
-        <div class="card">
-            <div class="section-head">
-                <h2>Tokens per day</h2>
-                <span class="note" id="daily-note"></span>
+        <div class="pair">
+            <div class="card pad">
+                <div class="card-head"><h3>Tokens per day</h3><span class="note" id="daily-note"></span></div>
+                <div class="legend" id="daily-legend"></div>
+                <svg class="chart" id="daily-chart" role="img" aria-label="Tokens per day by model"></svg>
+                <details>
+                    <summary>Data table</summary>
+                    <div class="wrap"><table id="daily-table"></table></div>
+                </details>
             </div>
-            <div class="legend" id="daily-legend"></div>
-            <svg class="chart" id="daily-chart" role="img" aria-label="Tokens per day by model"></svg>
-            <details>
-                <summary>Data table</summary>
-                <div class="wrap"><table id="daily-table"></table></div>
-            </details>
+            <div class="card pad">
+                <div class="card-head"><h3>By hour</h3><span class="note" id="hourly-note"></span></div>
+                <div class="legend" id="hourly-legend"></div>
+                <svg class="chart" id="hourly-chart" role="img" aria-label="Tokens per hour, today against a usual day"></svg>
+            </div>
+        </div>
+
+        <div class="card flush">
+            <div class="card-head inset"><h3>By model</h3><span class="note" id="models-note"></span></div>
+            <div class="wrap"><table id="models-table" class="models-table"></table></div>
+        </div>
+
+        <div class="card flush">
+            <div class="card-head tabs">
+                <div class="title-line center">
+                    <h3>Breakdown</h3>
+                    <div class="segmented" id="breakdown-tabs" role="group" aria-label="Break down by"></div>
+                </div>
+                <span class="note" id="breakdown-note"></span>
+            </div>
+            <div class="wrap"><table id="breakdown-table" class="breakdown-table"></table></div>
+        </div>
+
+        <div class="card flush">
+            <div class="card-head inset"><h3>Recent sessions</h3><span class="note" id="sessions-note"></span></div>
+            <div class="wrap"><table id="sessions-table" class="wide-table"></table></div>
         </div>
     </section>
 
-    <section>
-        <div class="card">
-            <div class="section-head"><h2>By hour</h2><span class="note" id="hourly-note"></span></div>
-            <div class="legend" id="hourly-legend"></div>
-            <svg class="chart" id="hourly-chart" role="img" aria-label="Tokens per hour, today against a usual day"></svg>
+    <section aria-labelledby="hist-h">
+        <div class="group-head">
+            <h2 id="hist-h">History</h2>
+            <span class="note">All projects, every range</span>
+        </div>
+        <div class="card history">
+            <div class="lifetime" id="lifetime"></div>
+            <div class="monthly">
+                <div class="card-head"><h3>Workload by month</h3><span class="note" id="monthly-note"></span></div>
+                <svg class="chart" id="monthly-chart" role="img" aria-label="Messages per month"></svg>
+                <details>
+                    <summary>Data table</summary>
+                    <div class="wrap"><table id="monthly-table"></table></div>
+                </details>
+            </div>
         </div>
     </section>
 
-    <section>
-        <div class="card">
-            <div class="section-head"><h2>Workload by month</h2><span class="note" id="monthly-note"></span></div>
-            <svg class="chart" id="monthly-chart" role="img" aria-label="Messages per month"></svg>
-            <details>
-                <summary>Data table</summary>
-                <div class="wrap"><table id="monthly-table"></table></div>
-            </details>
-        </div>
-    </section>
-
-    <section>
-        <div class="card">
-            <div class="section-head"><h2>By model</h2><span class="note" id="models-note"></span></div>
-            <div class="wrap"><table id="models-table"></table></div>
-        </div>
-    </section>
-
-    <section>
-        <div class="card">
-            <div class="section-head"><h2>By project</h2><span class="note">Transcript window only</span></div>
-            <div class="wrap"><table id="projects-table"></table></div>
-        </div>
-    </section>
-
-    <section id="branches-section" hidden>
-        <div class="card">
-            <div class="section-head"><h2>By branch</h2><span class="note" id="branches-note"></span></div>
-            <div class="wrap"><table id="branches-table"></table></div>
-        </div>
-    </section>
-
-    <section id="hosts-section" hidden>
-        <div class="card">
-            <div class="section-head"><h2>By machine</h2><span class="note">Transcript window only</span></div>
-            <div class="wrap"><table id="hosts-table"></table></div>
-        </div>
-    </section>
-
-    <section>
-        <div class="card">
-            <div class="section-head"><h2>Recent sessions</h2><span class="note" id="sessions-note"></span></div>
-            <div class="wrap"><table id="sessions-table"></table></div>
-        </div>
-    </section>
-
-    <p class="note" id="footnote"></p>
+    <footer><p class="note footnote" id="footnote"></p></footer>
 </main>
 <div id="tip" role="status" aria-live="polite"></div>
 
 <script>
 "use strict";
 
-const RANGES = [["24h", "24h"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["all", "All time"]];
-const state = { range: "30d", project: "all", host: "all", snap: null, fetching: false };
+const RANGES = [
+    ["24h", "24h", "Last 24 hours"], ["7d", "7 days", "Last 7 days"], ["30d", "30 days", "Last 30 days"],
+    ["90d", "90 days", "Last 90 days"], ["all", "All time", "All time"]
+];
+const state = {
+    range: "30d", project: "all", host: "all", snap: null, fetching: false,
+    breakdown: "project", expanded: { live: false, long: false }
+};
 const tip = document.getElementById("tip");
 
 // How many machines feed this dashboard. One is the ordinary case, and the
-// machine filter, the by-machine card and the machine labels all stay out of
+// machine filter, the machine breakdown and the machine labels all stay out of
 // the way until there is a second.
 const machineCount = snap => (snap.host_options || []).length;
 
@@ -426,8 +474,8 @@ function roundedTop(x, y, w, h, r) {
 }
 
 const GAP = 2;          // surface gap between touching marks
-const MAX_BAR = 24;     // bars never fill their band
-const CHART_H = 200;
+const MAX_BAR = 14;     // bars never fill their band
+const CHART_H = 180;
 
 function drawAxis(svg, width, height, max, pad) {
     const ticks = 4;
@@ -450,7 +498,7 @@ function renderDaily(days, models, otherColor, usual) {
     const width = svg.clientWidth || svg.parentNode.clientWidth;
     if (!width || !days.length) return;
     const showUsual = hasUsual(usual) && usual.tokens > 0;
-    const pad = { top: 12, right: 8, bottom: 26, left: 52 };
+    const pad = { top: 12, right: 8, bottom: 26, left: 44 };
     const height = CHART_H;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.setAttribute("height", height);
@@ -462,10 +510,11 @@ function renderDaily(days, models, otherColor, usual) {
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
     const band = plotW / days.length;
-    const barW = Math.min(MAX_BAR, Math.max(3, band - 4));
+    const barW = Math.min(MAX_BAR, Math.max(3, band * 0.7));
     const colorOf = id => (models.find(m => m.model === id) || {}).color || otherColor;
     const labelOf = id => (models.find(m => m.model === id) || {}).label || id;
-    const every = Math.ceil(days.length / 8);
+    // A date label needs about 56px, so a narrow chart labels fewer days.
+    const every = Math.ceil(days.length / Math.max(2, Math.min(8, Math.floor(plotW / 56))));
 
     days.forEach((day, i) => {
         const cx = pad.left + band * i + band / 2;
@@ -535,8 +584,8 @@ function renderHourly(hourly) {
     if (!width) return;
     const hours = hourly.hours;
     const usual = hasUsual(hourly);
-    const pad = { top: 18, right: 8, bottom: 26, left: 52 };
-    const height = 160;
+    const pad = { top: 18, right: 8, bottom: 26, left: 44 };
+    const height = CHART_H;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.setAttribute("height", height);
 
@@ -549,7 +598,7 @@ function renderHourly(hourly) {
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
     const band = plotW / 24;
-    const barW = Math.min(MAX_BAR, Math.max(4, band - GAP * 2));
+    const barW = Math.min(MAX_BAR, Math.max(4, band * 0.7));
     const accent = css("--accent");
     const usualColor = css("--ink-2");
     const centre = hour => pad.left + band * hour + band / 2;
@@ -622,7 +671,7 @@ function renderMonthly(monthly) {
     const months = monthly.months || [];
     const width = svg.clientWidth || svg.parentNode.clientWidth;
     if (!width || !months.length) return;
-    const pad = { top: 18, right: 8, bottom: 26, left: 52 };
+    const pad = { top: 18, right: 8, bottom: 26, left: 44 };
     const height = CHART_H;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.setAttribute("height", height);
@@ -633,7 +682,8 @@ function renderMonthly(monthly) {
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
     const band = plotW / months.length;
-    const barW = Math.min(48, Math.max(6, band - 14));
+    const barW = Math.min(36, Math.max(6, band * 0.6));
+    const every = Math.ceil(48 / band);
     const accent = css("--accent");
 
     months.forEach((m, i) => {
@@ -648,9 +698,11 @@ function renderMonthly(monthly) {
                 "fill-opacity": m.partial ? 0.45 : 1
             }));
         }
-        const label = svgEl("text", { x: cx, y: height - 8, "text-anchor": "middle" });
-        label.textContent = fmtMonth(m.month);
-        svg.appendChild(label);
+        if (i % every === 0) {
+            const label = svgEl("text", { x: cx, y: height - 8, "text-anchor": "middle" });
+            label.textContent = fmtMonth(m.month);
+            svg.appendChild(label);
+        }
 
         const partly = m.partial ? " (partial)" : "";
         const hit = svgEl("rect", {
@@ -729,14 +781,12 @@ function renderLimits(snap) {
             { label: "Session · rolling 5 hours", w: snap.windows.session },
             { label: "Week · rolling 7 days", w: snap.windows.week }
         ]) {
-            host.appendChild(el("div", { class: "card" }, [
+            host.appendChild(el("div", {}, [
                 el("div", { class: "limit-label" }, [
                     el("span", { text: item.label }),
-                    el("span", { class: "limit-pct", text: fmtTokens(item.w.tokens) })
+                    el("span", { class: "big", text: fmtTokens(item.w.tokens) })
                 ]),
-                el("div", { class: "limit-foot", style: "margin-top:10px" }, [
-                    el("span", { text: "measured locally · plan % unavailable" })
-                ])
+                el("span", { class: "note", text: "measured locally · plan % unavailable" })
             ]));
         }
         return;
@@ -749,139 +799,152 @@ function renderLimits(snap) {
     updateLimitsNote();
 
     const gauges = [];
-    if (limits.five_hour) gauges.push({ label: "Session (5 hours)", g: limits.five_hour, w: snap.windows.session });
-    if (limits.seven_day) gauges.push({ label: "Week (all models)", g: limits.seven_day, w: snap.windows.week });
-    if (limits.seven_day_opus) gauges.push({ label: "Week (Opus)", g: limits.seven_day_opus, w: null });
-    for (const s of limits.scoped || []) gauges.push({ label: `Week (${s.label})`, g: s, w: null });
+    if (limits.five_hour) gauges.push({ label: "Session · 5 hours", g: limits.five_hour, w: snap.windows.session });
+    if (limits.seven_day) gauges.push({ label: "Week · all models", g: limits.seven_day, w: snap.windows.week });
+    if (limits.seven_day_opus) gauges.push({ label: "Week · Opus", g: limits.seven_day_opus, w: null });
+    for (const s of limits.scoped || []) gauges.push({ label: `Week · ${s.label}`, g: s, w: null });
 
     for (const item of gauges) {
         const pct = Math.round(item.g.utilization);
-        const color = `var(${severity(pct)})`;
-        const card = el("div", { class: "card" });
-        card.appendChild(el("div", { class: "limit-label" }, [
-            el("span", { text: item.label }),
-            el("span", { class: "limit-pct", text: pct + "%" })
+        host.appendChild(el("div", {}, [
+            el("div", { class: "limit-label" }, [
+                el("span", { text: item.label }),
+                el("span", { class: "big", text: pct + "%" })
+            ]),
+            meter(pct <= 0 ? 0 : Math.min(100, Math.max(pct, 1.5)), `var(${severity(pct)})`),
+            el("div", { class: "note limit-foot" }, [
+                el("span", {
+                    text: item.w
+                        ? fmtTokens(item.w.tokens) + " tokens this window"
+                        : (pct > 0 ? "separate weekly bucket" : "unused this week")
+                }),
+                el("span", { "data-reset": item.g.resets_at || "", text: "" })
+            ])
         ]));
-        const meter = el("div", { class: "meter", style: `background: color-mix(in oklab, ${color} 20%, var(--surface))` });
-        const width = pct <= 0 ? 0 : Math.min(100, Math.max(pct, 1.5));
-        meter.appendChild(el("div", { style: `width:${width}%; background:${color}` }));
-        card.appendChild(meter);
-        const foot = el("div", { class: "limit-foot" });
-        foot.appendChild(el("span", {
-            text: item.w
-                ? fmtTokens(item.w.tokens) + " tokens this window"
-                : (pct > 0 ? "separate weekly bucket" : "unused this week")
-        }));
-        const reset = el("span", { "data-reset": item.g.resets_at || "", text: "" });
-        foot.appendChild(reset);
-        card.appendChild(foot);
-        host.appendChild(card);
     }
     tickCountdowns();
 }
 
-function tile(label, value, sub) {
-    return el("div", { class: "card tile" }, [
-        el("div", { class: "tile-label", text: label }),
-        el("div", { class: "tile-value", text: value }),
-        el("div", { class: "tile-sub", text: sub || "" })
+// A 6px bar, `percent` wide; the accent colour unless one is given.
+function meter(percent, color) {
+    const track = el("div", { class: "track" });
+    track.appendChild(el("div", {
+        class: "fill", style: `width:${percent.toFixed(1)}%` + (color ? `; background:${color}` : "")
+    }));
+    return track;
+}
+
+// One figure in a strip: a label, the value, and notes under it.
+function stat(label, value, notes, size) {
+    return el("div", {}, [
+        el("span", { class: "note", text: label }),
+        el("span", { class: size || "big", text: value }),
+        ...notes.map(text => el("span", { class: "note", text }))
     ]);
 }
 
 function renderTiles(snap) {
     const host = document.getElementById("tiles");
     host.textContent = "";
-    const t = snap.totals, r = snap.range_stats;
-    const rangeLabel = (RANGES.find(x => x[0] === snap.range) || [])[1] || snap.range;
-
-    const hero = tile("Tokens all time", fmtTokens(t.tokens),
-        `since ${t.first_day || "—"} · ${fmtInt(t.sessions)} sessions`);
-    hero.classList.add("hero");
-    host.appendChild(hero);
-
-    const rangeTile = tile(`Tokens · ${rangeLabel}`, fmtTokens(r.tokens),
-        `${fmtInt(r.output)} written · ${fmtInt(r.input)} fresh input`);
+    const r = snap.range_stats;
     const estLines = Math.round((r.output || 0) / TOKENS_PER_LINE);
-    rangeTile.appendChild(el("div", { class: "tile-sub", text: `~${fmtInt(estLines)} lines of code written (est.)` }));
-    host.appendChild(rangeTile);
+    host.appendChild(stat("Tokens", fmtTokens(r.tokens), [
+        `${fmtInt(r.output)} written · ${fmtInt(r.input)} fresh input`,
+        `~${fmtInt(estLines)} lines of code written (est.)`
+    ]));
     if (snap.cost_enabled) {
-        host.appendChild(tile(`API-equivalent · ${rangeLabel}`, fmtUSD(r.cost),
-            `${fmtUSD(t.cost)} all time · your plan bills none of it`));
+        host.appendChild(stat("API-equivalent", fmtUSD(r.cost), ["your plan bills none of it"]));
     }
-    host.appendChild(tile("Cache hit rate", (r.cache_hit_rate * 100).toFixed(1) + "%",
-        `${fmtTokens(r.cache_read)} read from cache`));
-    host.appendChild(tile("Requests", r.requests_partial ? fmtInt(r.requests) + "+" : fmtInt(r.requests),
+    host.appendChild(stat("Cache hit rate", (r.cache_hit_rate * 100).toFixed(1) + "%",
+        [`${fmtTokens(r.cache_read)} read from cache`]));
+    host.appendChild(stat("Requests", r.requests_partial ? fmtInt(r.requests) + "+" : fmtInt(r.requests), [
         r.requests_partial
             ? `transcript window only · ${fmtInt(r.sessions)} sessions`
-            : `${fmtInt(r.sessions)} sessions · ${fmtTokens(r.sidechain_tokens)} in subagents`));
+            : `${fmtInt(r.sessions)} sessions · ${fmtTokens(r.sidechain_tokens)} in subagents`
+    ]));
+}
+
+function renderLifetime(snap) {
+    const host = document.getElementById("lifetime");
+    const t = snap.totals;
+    host.textContent = "";
+    host.appendChild(stat("Tokens all time", fmtTokens(t.tokens),
+        [`since ${t.first_day || "—"} · ${fmtInt(t.sessions)} sessions`], "hero"));
+    if (snap.cost_enabled) {
+        host.appendChild(stat("API-equivalent all time", fmtUSD(t.cost), ["your plan bills none of it"]));
+    }
 }
 
 // Shared by both session lists, so a session on each reads the same.
-function contextCell(s, mark) {
+function contextOf(s, mark) {
     const fill = mark.tokens ? s.context / mark.tokens : 0;
-    const track = el("div", { class: "bar-track" });
-    track.appendChild(el("div", {
-        class: "bar-fill",
-        style: `width:${Math.min(100, Math.max(1.5, fill * 100)).toFixed(1)}%; background:var(${severity(fill * 100)})`
-    }));
-    const of = mark.handoff ? `the ${fmtTokens(mark.tokens)} handoff mark` : fmtTokens(mark.tokens);
-    return el("div", {}, [
-        el("span", { text: "Context now" }),
-        el("b", { text: fmtTokens(s.context) }),
-        el("small", { text: `${Math.round(fill * 100)}% of ${of}` }),
-        track
-    ]);
+    return {
+        pct: Math.round(fill * 100),
+        meter: meter(Math.min(100, Math.max(1.5, fill * 100)), `var(${severity(fill * 100)})`)
+    };
 }
 
-function sessionCard(s, showCost, showHost, mark) {
-    const card = el("div", { class: "card" });
-    const top = el("div", { class: "session-top" });
-    top.appendChild(el("span", { class: "dot" + (s.active ? " live" : "") }));
-    top.appendChild(el("span", { class: "session-title", text: s.title || "Untitled session" }));
-    if (showHost && s.host) top.appendChild(el("span", { class: "chip", text: s.host }));
-    top.appendChild(el("span", { class: "session-path", text: `${s.path || s.project}${s.branch ? " · " + s.branch : ""}` }));
-    for (const m of s.models) top.appendChild(el("span", { class: "chip", text: m }));
-    if (!s.active) {
-        const idle = (Date.now() - new Date(s.end).getTime()) / 1000;
-        top.appendChild(el("span", { class: "session-path", text: `idle ${fmtDuration(idle)}` }));
-    }
-    card.appendChild(top);
+const markLabel = mark => mark.handoff
+    ? `the ${fmtTokens(mark.tokens)} handoff mark`
+    : `a ${fmtTokens(mark.tokens)} context window`;
 
-    const grid = el("div", { class: "session-grid" });
-    grid.appendChild(contextCell(s, mark));
+// Both session lists show their first few; the rest wait behind a button. The
+// choice lives in `state`, because every live update rebuilds the lists.
+const SHOWN = 3;
+const shown = (list, key) => state.expanded[key] ? list : list.slice(0, SHOWN);
+
+function moreButton(key, total) {
+    const button = document.getElementById(key + "-more");
+    button.hidden = total <= SHOWN;
+    button.textContent = state.expanded[key] ? "Show fewer" : `Show ${total - SHOWN} more`;
+    button.setAttribute("aria-expanded", String(state.expanded[key]));
+}
+
+function liveRow(s, showCost, showHost, mark) {
+    const where = [s.path || s.project, s.branch, showHost && s.host, s.models.join(", ")];
+    if (!s.active) where.push(`idle ${fmtDuration((Date.now() - new Date(s.end).getTime()) / 1000)}`);
+    const title = s.title || "Untitled session";
+    const sub = where.filter(Boolean).join(" · ");
+    const context = contextOf(s, mark);
+    const row = el("tr", {}, [
+        el("td", {}, [el("div", { class: "who" }, [
+            el("span", { class: "dot" + (s.active ? " live" : "") }),
+            el("div", {}, [
+                el("span", { class: "name clip", title, text: title }),
+                el("span", { class: "note clip", title: sub, text: sub })
+            ])
+        ])]),
+        el("td", {}, [el("div", { class: "ctx" }, [
+            el("span", { class: "num-line" }, [
+                el("span", { class: "name", text: fmtTokens(s.context) }),
+                el("span", { class: "note", text: ` ${context.pct}%` })
+            ]),
+            context.meter
+        ])])
+    ]);
     const cells = [
-        ["Tokens", fmtTokens(s.tokens)],
-        ["Turns", fmtInt(s.turns)],
-        ["Written", fmtTokens(s.output)],
-        ["Cache read", fmtTokens(s.cache_read)],
-        ["Cache write", fmtTokens(s.cache_write)],
-        ["Duration", fmtDuration((new Date(s.end) - new Date(s.start)) / 1000)]
+        fmtTokens(s.tokens), fmtInt(s.turns), fmtTokens(s.output), fmtTokens(s.cache_read),
+        fmtTokens(s.cache_write), fmtDuration((new Date(s.end) - new Date(s.start)) / 1000)
     ];
-    if (showCost) cells.push(["API-equivalent", fmtUSD(s.cost)]);
-    for (const [label, value] of cells) {
-        grid.appendChild(el("div", {}, [el("span", { text: label }), el("b", { text: value })]));
-    }
-    card.appendChild(grid);
-    return card;
+    if (showCost) cells.push(fmtUSD(s.cost));
+    cells.forEach((text, i) => row.appendChild(el("td", { class: i ? "num" : "num name", text })));
+    return row;
 }
 
 function renderLiveSessions(snap) {
-    const host = document.getElementById("session");
-    const heading = document.getElementById("session-heading");
+    const table = document.getElementById("session-table");
     const age = document.getElementById("session-age");
-    host.textContent = "";
+    table.textContent = "";
 
     const list = snap.live_sessions || [];
+    moreButton("live", list.length);
     if (!list.length) {
-        heading.textContent = "Current session";
-        age.textContent = "";
-        host.appendChild(el("div", { class: "card note", text: "No sessions recorded yet." }));
+        age.textContent = "No sessions recorded yet.";
         return;
     }
 
     // Several Claude Code windows can run at once — show each of them.
     const running = list.filter(s => s.active);
-    heading.textContent = list.length > 1 ? "Current sessions" : "Current session";
     let summary;
     if (running.length) {
         const tokens = running.reduce((sum, s) => sum + s.tokens, 0);
@@ -897,42 +960,61 @@ function renderLiveSessions(snap) {
     if (auto.sessions) {
         summary += ` · plus ${auto.sessions} automated (${fmtTokens(auto.tokens)})`;
     }
-    age.textContent = summary;
+    age.textContent = `${summary} · context against ${markLabel(snap.context_mark)}`;
 
+    const cost = snap.cost_enabled;
+    const head = ["Session", "Context", "Tokens", "Turns", "Written", "Cache read", "Cache write", "Duration"];
+    if (cost) head.push("API-equivalent");
+    table.appendChild(el("thead", {}, [el("tr", {}, head.map((h, i) =>
+        el("th", { class: i >= 2 ? "num" : "", text: h })))]));
+    const body = el("tbody");
     const multi = machineCount(snap) > 1;
-    for (const s of list) host.appendChild(sessionCard(s, snap.cost_enabled, multi, snap.context_mark));
+    for (const s of shown(list, "live")) body.appendChild(liveRow(s, cost, multi, snap.context_mark));
+    table.appendChild(body);
 }
 
 function longSessionCard(s, showCost, showHost, mark) {
-    const card = el("div", { class: "card" });
-    const top = el("div", { class: "session-top" });
+    const card = el("article", { class: "card long" });
     const dot = { busy: " live", blocked: " blocked" }[s.status] || "";
-    top.appendChild(el("span", { class: "dot" + dot }));
-    top.appendChild(el("span", { class: "session-title", text: s.title || "Untitled session" }));
-    if (showHost && s.host) top.appendChild(el("span", { class: "chip", text: s.host }));
-    top.appendChild(el("span", { class: "session-path", text: `${s.path || s.project}${s.branch ? " · " + s.branch : ""}` }));
-    top.appendChild(el("span", { class: "chip", text: s.status === "unknown" ? "status unknown" : s.status }));
-    if (s.background) top.appendChild(el("span", { class: "chip auto", text: "background" }));
     const idle = (Date.now() - new Date(s.end).getTime()) / 1000;
-    top.appendChild(el("span", { class: "session-path", text: `last request ${fmtDuration(idle)} ago` }));
-    card.appendChild(top);
+    card.appendChild(el("div", { class: "long-top" }, [
+        el("span", { class: "dot" + dot }),
+        el("span", { class: "long-title", text: s.title || "Untitled session" }),
+        el("span", { class: "chip", text: s.status === "unknown" ? "status unknown" : s.status }),
+        ...(s.background ? [el("span", { class: "chip", text: "background" })] : []),
+        ...(showHost && s.host ? [el("span", { class: "chip", text: s.host })] : []),
+        el("span", { class: "note push", text: `last request ${fmtDuration(idle)} ago` })
+    ]));
 
+    const where = el("div", { class: "long-where" }, [
+        el("span", { class: "note", text: `${s.path || s.project}${s.branch ? " · " + s.branch : ""}` })
+    ]);
     // Claude Code writes these while a session is left alone, so one can be days old.
     if (s.summary) {
-        card.appendChild(el("p", { class: "long-summary" }, [
+        where.appendChild(el("p", { class: "long-summary" }, [
             document.createTextNode(s.summary),
             ...(s.summary_at ? [el("span", { class: "note", text: ` · ${fmtStamp(s.summary_at)}` })] : [])
         ]));
     }
+    card.appendChild(where);
 
-    const grid = el("div", { class: "session-grid" });
-    grid.appendChild(contextCell(s, mark));
+    const context = contextOf(s, mark);
     const c = s.last_compaction;
-    grid.appendChild(el("div", {}, [
-        el("span", { text: "Compactions" }),
-        el("b", { text: fmtInt(s.compactions) }),
-        ...(c ? [el("small", { text: `last ${fmtTokens(c.before)} to ${fmtTokens(c.after)} · ${c.trigger} · ${fmtStamp(c.at)}` })] : [])
-    ]));
+    const stats = el("div", { class: "stats" }, [
+        el("div", { class: "wide" }, [
+            el("span", { class: "note", text: "Context now" }),
+            el("b", {}, [
+                document.createTextNode(fmtTokens(s.context) + " "),
+                el("span", { class: "note", text: `${context.pct}% of ${markLabel(mark)}` })
+            ]),
+            context.meter
+        ]),
+        el("div", { class: "wide" }, [
+            el("span", { class: "note", text: "Compactions" }),
+            el("b", { text: fmtInt(s.compactions) }),
+            ...(c ? [el("span", { class: "note", text: `last ${fmtTokens(c.before)} to ${fmtTokens(c.after)} · ${c.trigger} · ${fmtStamp(c.at)}` })] : [])
+        ])
+    ]);
     const cells = [
         ["Tokens", fmtTokens(s.tokens)],
         ["Turns", fmtInt(s.turns)],
@@ -941,9 +1023,9 @@ function longSessionCard(s, showCost, showHost, mark) {
     ];
     if (showCost) cells.push(["API-equivalent", fmtUSD(s.cost)]);
     for (const [label, value] of cells) {
-        grid.appendChild(el("div", {}, [el("span", { text: label }), el("b", { text: value })]));
+        stats.appendChild(el("div", {}, [el("span", { class: "note", text: label }), el("b", { text: value })]));
     }
-    card.appendChild(grid);
+    card.appendChild(stats);
 
     // How to get back in: attach while it runs detached, resume once it ended.
     const foot = el("div", { class: "long-foot" });
@@ -954,13 +1036,13 @@ function longSessionCard(s, showCost, showHost, mark) {
         foot.appendChild(el("a", { href: s.remote_url, target: "_blank", rel: "noopener noreferrer", text: "Remote Control" }));
     }
     if (s.prs.length) {
-        const shown = s.prs.slice(-4);
+        const shownPrs = s.prs.slice(-4);
         const prs = el("span", { text: "PRs " });
-        shown.forEach((pr, i) => {
+        shownPrs.forEach((pr, i) => {
             if (i) prs.appendChild(document.createTextNode(", "));
             prs.appendChild(el("a", { href: pr.url, target: "_blank", rel: "noopener noreferrer", text: pr.label }));
         });
-        if (s.prs.length > shown.length) prs.appendChild(document.createTextNode(` and ${s.prs.length - shown.length} earlier`));
+        if (s.prs.length > shownPrs.length) prs.appendChild(document.createTextNode(` and ${s.prs.length - shownPrs.length} earlier`));
         foot.appendChild(prs);
     }
     if (s.handoff) foot.appendChild(el("span", { text: "handoff " + s.handoff }));
@@ -978,9 +1060,10 @@ function renderLongSessions(snap) {
     host.textContent = "";
     const open = list.filter(s => s.open).length;
     document.getElementById("long-note").textContent =
-        `background, handoff and compacted sessions · ${open} open · ended ones follow the filters`;
+        `Background, handoff and compacted sessions · ${open} open · ended ones follow the filters`;
     const multi = machineCount(snap) > 1;
-    for (const s of list) host.appendChild(longSessionCard(s, snap.cost_enabled, multi, snap.context_mark));
+    for (const s of shown(list, "long")) host.appendChild(longSessionCard(s, snap.cost_enabled, multi, snap.context_mark));
+    moreButton("long", list.length);
 }
 
 function renderDailyExtras(snap) {
@@ -1039,7 +1122,7 @@ function renderMonthlyExtras(snap) {
     const through = snap.monthly.through;
     document.getElementById("monthly-note").textContent = months.length
         ? `${months.length} months · through ${through ? fmtDay(through) : "—"}`
-            + ` · all projects, every range`
+            + " · messages"
         : "no history in Claude Code's stats cache yet";
 
     const table = document.getElementById("monthly-table");
@@ -1091,10 +1174,10 @@ function renderHourlyExtras(snap) {
         : `${today} · usual needs two complete days · local time`;
 }
 
-function barCell(fraction) {
-    const track = el("div", { class: "bar-track" });
-    track.appendChild(el("div", { class: "bar-fill", style: `width:${Math.max(1.5, fraction * 100).toFixed(1)}%` }));
-    return el("td", { class: "bar-cell" }, [track]);
+function barCell(fraction, color, label) {
+    const bar = el("div", { class: "bar" }, [meter(Math.max(1.5, fraction * 100), color)]);
+    if (label) bar.appendChild(el("span", { class: "note num share", text: label }));
+    return el("td", { class: "bar-cell" }, [bar]);
 }
 
 function renderModels(snap) {
@@ -1110,13 +1193,13 @@ function renderModels(snap) {
     for (const m of snap.models) {
         const row = el("tr");
         row.appendChild(el("td", { class: "name" }, [
-            el("span", { class: "chip" }, [
+            el("span", { class: "legend-item" }, [
                 el("span", { class: "swatch", style: `background:${m.color}` }),
-                el("span", { text: m.label })
+                el("span", { class: "name", text: m.label })
             ])
         ]));
-        row.appendChild(barCell(m.share));
-        row.appendChild(el("td", { class: "num", text: fmtInt(m.tokens) }));
+        row.appendChild(barCell(m.share, m.color, m.share < 0.01 ? "<1%" : Math.round(m.share * 100) + "%"));
+        row.appendChild(el("td", { class: "num name", text: fmtInt(m.tokens) }));
         row.appendChild(el("td", { class: "num", text: fmtInt(m.output) }));
         row.appendChild(el("td", { class: "num", text: fmtInt(m.cache_read) }));
         row.appendChild(el("td", { class: "num", text: fmtInt(m.cache_write) }));
@@ -1130,51 +1213,53 @@ function renderModels(snap) {
         : "transcript window";
 }
 
-// One row per project, machine or branch: the same table in each of those cards.
-function breakdownTable(id, rows, key, label, cost) {
-    const table = document.getElementById(id);
+const BREAKDOWNS = [["project", "Project"], ["branch", "Branch"], ["host", "Machine"]];
+
+// Project, branch and machine share one card, a tab each.
+function renderBreakdown(snap) {
+    // A tab with nothing to compare stays out of the way: one machine, or no
+    // branch work in what the filters select.
+    const available = { project: true, branch: snap.branches.length > 0, host: machineCount(snap) > 1 };
+    const by = available[state.breakdown] ? state.breakdown : "project";
+    const tabs = document.getElementById("breakdown-tabs");
+    if (!tabs.childElementCount) {
+        for (const [key, label] of BREAKDOWNS) {
+            const button = el("button", { type: "button", text: label, "data-by": key });
+            button.addEventListener("click", () => { state.breakdown = key; renderBreakdown(state.snap); });
+            tabs.appendChild(button);
+        }
+    }
+    for (const button of tabs.children) {
+        button.hidden = !available[button.dataset.by];
+        button.setAttribute("aria-pressed", String(button.dataset.by === by));
+    }
+    tabs.hidden = Object.values(available).filter(Boolean).length < 2;
+
+    document.getElementById("breakdown-note").textContent = "Transcript window only"
+        + (by === "branch" && snap.default_branch_tokens
+            ? ` · main, master and no branch: ${fmtTokens(snap.default_branch_tokens)} tokens, not listed`
+            : "");
+
+    const rows = { project: snap.projects, branch: snap.branches, host: snap.hosts }[by];
+    const table = document.getElementById("breakdown-table");
     table.textContent = "";
-    const head = [label, "Share", "Tokens", "Sessions", "Requests"];
-    if (cost) head.push("API-equivalent");
+    const head = [BREAKDOWNS.find(b => b[0] === by)[1], "Share", "Tokens", "Sessions", "Requests"];
+    if (snap.cost_enabled) head.push("API-equivalent");
     table.appendChild(el("thead", {}, [el("tr", {}, head.map((h, i) =>
         el("th", { class: i >= 2 ? "num" : "", text: h })))]));
     const top = Math.max(...rows.map(r => r.tokens), 1);
     const body = el("tbody");
     for (const r of rows) {
         const row = el("tr");
-        row.appendChild(el("td", { class: "name", text: r[key] }));
+        row.appendChild(el("td", { class: "name" }, [el("span", { class: "clip", title: r[by], text: r[by] })]));
         row.appendChild(barCell(r.tokens / top));
-        row.appendChild(el("td", { class: "num", text: fmtInt(r.tokens) }));
+        row.appendChild(el("td", { class: "num name", text: fmtInt(r.tokens) }));
         row.appendChild(el("td", { class: "num", text: fmtInt(r.sessions) }));
         row.appendChild(el("td", { class: "num", text: fmtInt(r.requests) }));
-        if (cost) row.appendChild(el("td", { class: "num", text: fmtUSD(r.cost) }));
+        if (snap.cost_enabled) row.appendChild(el("td", { class: "num", text: fmtUSD(r.cost) }));
         body.appendChild(row);
     }
     table.appendChild(body);
-}
-
-function renderProjects(snap) {
-    breakdownTable("projects-table", snap.projects, "project", "Project", snap.cost_enabled);
-}
-
-function renderHosts(snap) {
-    // One machine is the ordinary case, and its row would only repeat the
-    // totals — the card earns its place once there is more than one.
-    const section = document.getElementById("hosts-section");
-    section.hidden = machineCount(snap) < 2;
-    if (section.hidden) return;
-    breakdownTable("hosts-table", snap.hosts, "host", "Machine", snap.cost_enabled);
-}
-
-function renderBranches(snap) {
-    const section = document.getElementById("branches-section");
-    section.hidden = !snap.branches.length;
-    if (section.hidden) return;
-    document.getElementById("branches-note").textContent = "Transcript window only"
-        + (snap.default_branch_tokens
-            ? ` · main, master and no branch: ${fmtTokens(snap.default_branch_tokens)} tokens, not listed`
-            : "");
-    breakdownTable("branches-table", snap.branches, "branch", "Branch", snap.cost_enabled);
 }
 
 function renderSessions(snap) {
@@ -1185,27 +1270,30 @@ function renderSessions(snap) {
     const head = ["Session", "Project"];
     if (multi) head.push("Machine");
     head.push("Models", "Turns", "Tokens");
-    if (cost) head.push("API-equivalent");
+    if (cost) head.push("API-eq.");
     head.push("Duration", "Ended");
+    const numeric = ["Turns", "Tokens", "API-eq.", "Duration", "Ended"];
     table.appendChild(el("thead", {}, [el("tr", {}, head.map(h =>
-        el("th", { class: ["Turns", "Tokens", "API-equivalent"].includes(h) ? "num" : "", text: h })))]));
+        el("th", { class: numeric.includes(h) ? "num" : "", text: h })))]));
 
     const body = el("tbody");
     for (const s of snap.sessions) {
         const row = el("tr");
-        const name = el("td", { class: "name" }, [el("span", { text: s.title || "Untitled" })]);
-        if (s.automated) name.appendChild(el("span", { class: "chip auto", text: "auto" }));
+        const title = s.title || "Untitled";
+        const name = el("td", { class: "name" }, [el("div", { class: "title-line center" }, [
+            el("span", { class: "clip", title, text: title }),
+            ...(s.automated ? [el("span", { class: "chip auto", text: "auto" })] : [])
+        ])]);
         row.appendChild(name);
-        const where = el("td", { class: "muted", text: s.project + (s.branch ? " · " + s.branch : "") });
-        if (s.path) where.title = s.path;
-        row.appendChild(where);
-        if (multi) row.appendChild(el("td", { class: "muted", text: s.host }));
-        row.appendChild(el("td", { class: "muted", text: s.models.join(", ") }));
+        const where = s.project + (s.branch ? " · " + s.branch : "");
+        row.appendChild(el("td", {}, [el("span", { class: "clip", title: s.path || where, text: where })]));
+        if (multi) row.appendChild(el("td", { text: s.host }));
+        row.appendChild(el("td", {}, [el("span", { class: "clip", text: s.models.join(", ") })]));
         row.appendChild(el("td", { class: "num", text: fmtInt(s.turns) }));
-        row.appendChild(el("td", { class: "num", text: fmtInt(s.tokens) }));
+        row.appendChild(el("td", { class: "num name", text: fmtInt(s.tokens) }));
         if (cost) row.appendChild(el("td", { class: "num", text: fmtUSD(s.cost) }));
-        row.appendChild(el("td", { class: "muted", text: fmtDuration((new Date(s.end) - new Date(s.start)) / 1000) }));
-        row.appendChild(el("td", { class: "muted", text: fmtStamp(s.end) }));
+        row.appendChild(el("td", { class: "num", text: fmtDuration((new Date(s.end) - new Date(s.start)) / 1000) }));
+        row.appendChild(el("td", { class: "num", text: fmtStamp(s.end) }));
         body.appendChild(row);
     }
     table.appendChild(body);
@@ -1240,11 +1328,12 @@ function renderFilters(snap) {
         button.setAttribute("aria-pressed", String(button.dataset.range === state.range));
     }
 
+    document.getElementById("range-h").textContent =
+        (RANGES.find(r => r[0] === snap.range) || [])[2] || snap.range;
     fillSelect("project", snap.project_options, state.project, "All projects");
     // The machine filter only appears once there is something to filter between.
     fillSelect("host", snap.host_options, state.host, "All machines").hidden =
         machineCount(snap) < 2;
-    document.getElementById("scope-note").textContent = "scopes everything below";
 }
 
 function tickCountdowns() {
@@ -1270,6 +1359,7 @@ function render(snap) {
     renderFilters(snap);
     renderLimits(snap);
     renderTiles(snap);
+    renderLifetime(snap);
     renderLiveSessions(snap);
     renderLongSessions(snap);
     renderDailyExtras(snap);
@@ -1279,9 +1369,7 @@ function render(snap) {
     renderMonthlyExtras(snap);
     renderMonthly(snap.monthly);
     renderModels(snap);
-    renderProjects(snap);
-    renderBranches(snap);
-    renderHosts(snap);
+    renderBreakdown(snap);
     renderSessions(snap);
     const machines = machineCount(snap);
     document.getElementById("footnote").textContent =
@@ -1327,6 +1415,13 @@ document.getElementById("host").addEventListener("change", event => {
     load();
 });
 
+for (const [key, draw] of [["live", renderLiveSessions], ["long", renderLongSessions]]) {
+    document.getElementById(key + "-more").addEventListener("click", () => {
+        state.expanded[key] = !state.expanded[key];
+        if (state.snap) draw(state.snap);
+    });
+}
+
 let resizeTimer;
 window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
@@ -1342,7 +1437,6 @@ document.getElementById("refresh-limits").addEventListener("click", async event 
     const button = event.currentTarget;
     const note = document.getElementById("limits-note");
     button.disabled = true;
-    button.textContent = "Refreshing…";
     try {
         const response = await fetch("/api/refresh", { method: "POST" });
         const result = await response.json();
@@ -1360,7 +1454,6 @@ document.getElementById("refresh-limits").addEventListener("click", async event 
         note.textContent = "refresh failed — is the server still running?";
     } finally {
         button.disabled = false;
-        button.textContent = "Refresh";
     }
 });
 

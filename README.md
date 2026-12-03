@@ -26,6 +26,18 @@ The **Refresh** button next to *Plan limits* asks the account endpoint again
 straight away, on top of the 5-minute schedule. It is debounced (15 s) and a
 failed press never stretches the automatic backoff; a successful one resets it.
 
+The page is in three parts, split by what the filters change:
+
+- **Now**: plan limits, running sessions and long sessions. Live, and the filters
+  do not apply, except that ended long sessions follow them.
+- **The range** (headed "Last 30 days" and so on): the range, project and machine
+  filters sit in its heading, and everything in it follows them.
+- **History**: all-time totals and the monthly workload, over every project and
+  every range.
+
+Running sessions and long sessions show three each; the rest wait behind
+**Show N more**, which stays open across live updates.
+
 ## Docker
 
 ```bash
@@ -154,7 +166,7 @@ note carries that earliest date for exactly this reason.
 ### Filtering
 
 Once more than one machine is present, a **Machine** dropdown appears beside the
-project filter and scopes the page the same way, a **By machine** card breaks the
+project filter and scopes the page the same way, a **Machine** tab on the **Breakdown** card breaks the
 selected range down, and each session carries the machine it ran on. With a
 single machine none of that is drawn.
 
@@ -183,7 +195,7 @@ page waits while that runs — a few seconds per gigabyte of transcripts.
 | API-equivalent cost | `pricing.json` × the token split, computed locally |
 | Workload by month | `~/.claude/stats-cache.json` (`dailyActivity`) — sessions, messages and tool calls per day |
 
-**Current sessions** lists every Claude Code window you have open — several
+**Running sessions** lists every Claude Code window you have open — several
 commonly run at once, one per project — with a live dot for anything that wrote
 in the last 5 minutes and an idle marker up to 15. Sessions Claude Code starts
 programmatically are excluded from that list and counted alongside it instead:
@@ -193,7 +205,7 @@ are still real spend, so they stay in every total and appear in the sessions
 table marked `auto`. The signal is the `entrypoint` each transcript records —
 `cli` for a session you type in, `sdk-py` for one a plugin started.
 
-Each of those cards also shows the context the session carries now, the same
+Each of those rows also shows the context the session carries now, the same
 figure the **Long sessions** cards read (below). With `handoff_tokens` set, both
 lists measure it against that mark instead of the context window — the point at
 which you hand a session off to a fresh one — so a window that needs a handoff
@@ -223,7 +235,7 @@ given (`--name`, `/rename`) is shown over the generated title everywhere on the
 page, since that is what `/resume` and `claude attach` show. Subagent records
 carry their parent's session id and are ignored for all of this.
 
-**By branch** is the closest the transcripts come to what a piece of work cost.
+The **Branch** tab of the **Breakdown** card is the closest the transcripts come to what a piece of work cost.
 Cost per pull request is not there to be had: Claude Code records a link only for
 GitHub PRs, and a session that opens one often opens several, so a session's cost
 has no single PR to land on. Every request does record the git branch it ran on,
@@ -231,9 +243,9 @@ whatever the host. Rows are keyed on the branch name alone, because a session in
 worktree is labelled by its folder (`server`, `web`), so one branch would
 otherwise split across several project names; the price is that two repositories
 with a same-named branch share a row. `main`, `master` and a detached `HEAD` are
-not one piece of work, so they are totalled in the card's note instead of listed.
+not one piece of work, so they are totalled in the tab's note instead of listed.
 Some work done inside a worktree is recorded under `main` all the same, and that
-part never reaches its branch. The card follows the range, project and machine filters, so
+part never reaches its branch. The tab follows the range, project and machine filters, so
 a branch older than the range shows only the spend inside it.
 
 **By hour** puts today's bars against the day you usually have, on one shared
@@ -334,7 +346,7 @@ recovery is picked up on its own; **Refresh** forces the question immediately.
 | `show_cost` | Show or hide every cost figure |
 | `default_range` | Range selected on load |
 | `context_window` | Tokens the session cards measure a session's current context against when `handoff_tokens` is not set (default 1,000,000) |
-| `handoff_tokens` | Context size at which you hand a session off. When set, the **Current** and **Long sessions** cards measure context against it; `0` or absent keeps `context_window` |
+| `handoff_tokens` | Context size at which you hand a session off. When set, **Running sessions** and **Long sessions** measure context against it; `0` or absent keeps `context_window` |
 | `series_colors` | Optional model → colour pins that win over the automatic colours (below) |
 
 ### Model colours
