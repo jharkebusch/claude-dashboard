@@ -33,6 +33,9 @@ services:
       # whichever was written most recently, which is the least likely to have
       # expired.
       DASHBOARD_LIMITS_HOST: ${DASHBOARD_LIMITS_HOST:-}
+      # Lets a device read the open sessions at /api/sessions. Empty turns that
+      # address off.
+      DASHBOARD_DEVICE_TOKEN: ${DASHBOARD_DEVICE_TOKEN:-}
       # Day and hour boundaries are computed in the container's timezone, and the
       # base image is UTC. Without this the by-hour chart is drawn shifted from
       # your wall clock and "today" starts at the wrong moment.

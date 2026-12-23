@@ -98,12 +98,14 @@ arriving twice costs a read and nothing else.
 ### Pushing from each machine
 
 `sync/claude-dashboard-sync` is rsync with the right filters, and a systemd timer
-to run it:
+to run it. `sync/claude-dashboard-agents` is a small service next to it that
+uploads the list of open sessions as soon as one of them changes:
 
 ```bash
-install -m 755 sync/claude-dashboard-sync ~/.local/bin/
-install -m 644 sync/claude-dashboard-sync.{service,timer} ~/.config/systemd/user/
-systemctl --user enable --now claude-dashboard-sync.timer
+install -m 755 sync/claude-dashboard-{sync,agents} ~/.local/bin/
+install -m 644 sync/*.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now claude-dashboard-sync.timer claude-dashboard-agents.service
 loginctl enable-linger "$USER"      # so it also runs when you are not logged in
 ```
 
@@ -115,7 +117,6 @@ Settings go in `~/.config/claude-dashboard-sync.env`:
 | `DASHBOARD_REMOTE_ROOT` | `/srv/data/claude-dashboard/hosts` | the directory of machines on it |
 | `DASHBOARD_MACHINE` | `hostname -s` | this machine's name, and its directory |
 | `DASHBOARD_SYNC_CREDENTIALS` | `0` | also copy `.credentials.json` — see below |
-| `DASHBOARD_SYNC_AGENTS` | `1` | also upload `claude agents --json` as `agents.json`, the live status in the **Long sessions** table |
 | `DASHBOARD_CLAUDE_BIN` | `~/.local/bin/claude` | the Claude Code binary that list comes from. An absolute path, because a systemd user unit has no `~/.local/bin` on its `PATH`. |
 
 It never passes `--delete`. Claude Code prunes transcripts after about a month
@@ -124,17 +125,53 @@ the server's copy in step with the local one would throw that history away on
 every run. Transcripts are append-only, so after the first run each pass moves
 very little.
 
-The timer's interval is the freshness of everything live on the page — the
-running-session dots go stale by up to that long — and nothing else depends on
-it. A minute is a reasonable default.
+The timer's interval is the freshness of everything the page reads from the
+transcripts — the running-session dots go stale by up to that long. A minute is
+a reasonable default.
 
-The session list is best effort and comes after the transcripts, so a failure
-there never holds them back. It is written whole and renamed into place, which
-also stamps it with the server's clock: the server stops trusting a machine's
-list once it is three minutes old, and that machine's sessions then read as
-"unknown" rather than as whatever they last were. The script checks that
+The session list is `claude agents --json`, uploaded as `agents.json` for the
+live status in the **Long sessions** table and for [a device](#a-small-display).
+The service watches the state files Claude Code writes for each session and runs
+the command only when one changed, and every 30 seconds besides. It adds to each
+running session when its status changed (`since`), whether it was never used
+(`unused`) and whether its last turn ended in an API error (`error`), because the
+command says none of that. The list is written whole and renamed into place,
+which also stamps it with the server's clock: the server stops trusting a
+machine's list once it is three minutes old, and that machine's sessions then
+read as "unknown" rather than as whatever they last were. The script checks that
 `claude agents` is a subcommand before calling it — a Claude Code without it
 would read "agents" as a prompt and start a session.
+
+### A small display
+
+`GET /api/sessions` is for a device that only shows which session needs you, such
+as an old phone on the desk. It exists once `DASHBOARD_DEVICE_TOKEN` is set on the
+server (`openssl rand -hex 32`), and wants it as `Authorization: Bearer <token>`.
+A new token locks the old device out.
+
+The answer is an event stream. Every change sends the whole list, and a comment
+every five seconds says the line is still up:
+
+```
+data: {"sessions": [{"id": "…", "machine": "laptop", "project": "api", "title": "Fix the login", "status": "approval", "since": 1798048255289}], "silent": []}
+```
+
+| `status` | Meaning | Listed for |
+|---|---|---|
+| `approval` | waits for you to allow something | as long as it lasts |
+| `error` | the last turn ended in an API error | 12 hours |
+| `input` | asked you something | 12 hours |
+| `working` | a turn is running | as long as it lasts |
+| `done` | the turn is over | 15 minutes |
+
+They come in that order, the longest wait first. `since` is when the status
+changed, in milliseconds. `silent` names the machines whose list is older than 90
+seconds; their sessions are left out rather than shown as current. Only a
+background session says that its turn ended with a question, any other one reads as
+`done`. What a session wants to run is never part of the list.
+
+The page itself has no login, so a device that should see nothing else needs a
+way in that only leads to this path, such as a reverse proxy on a port of its own.
 
 ### Plan limits across machines
 
@@ -388,7 +425,7 @@ leaves fewer colours for the rest.
 | `limits.py` | Reads the account usage endpoint |
 | `serve.py` | Aggregation queries, JSON API, SSE, static page |
 | `index.html` | The whole front end |
-| `sync/` | rsync script and systemd timer that push one machine's state to the dashboard |
+| `sync/` | What pushes one machine's state to the dashboard: rsync on a systemd timer, and a service for the open sessions |
 | `tests/` | Standard-library `unittest`, no dependencies |
 | `data/usage.db` | Derived cache. Safe to delete — a rebuild takes about a second. |
 

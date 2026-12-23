@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Keep a dashboard running elsewhere up to date on this machine's open sessions.
+
+Claude Code rewrites a small file whenever a session changes state. This watches
+those files and, on a change, uploads `claude agents --json` as `agents.json`
+into this machine's directory on the server. The files only say *when* to look:
+their format is internal to Claude Code, the command's output is documented.
+
+It reads the same environment as claude-dashboard-sync. When the connection
+drops it exits, and systemd starts it again.
+"""
+
+import json
+import os
+import shlex
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+TARGET = os.environ.get("DASHBOARD_TARGET", "contabo")
+REMOTE_ROOT = os.environ.get("DASHBOARD_REMOTE_ROOT", "/srv/data/claude-dashboard/hosts")
+MACHINE = os.environ.get("DASHBOARD_MACHINE") or socket.gethostname().split(".")[0]
+CLAUDE_DIR = Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
+# An absolute path: a systemd user unit does not have ~/.local/bin on its PATH.
+CLAUDE_BIN = os.environ.get("DASHBOARD_CLAUDE_BIN", str(Path.home() / ".local/bin/claude"))
+
+POLL = 2          # seconds between two looks at the files
+HEARTBEAT = 30    # upload at least this often: the server drops a silent machine
+TAIL = 256 * 1024  # how much of a transcript's end is searched for its last reply
+
+
+def claude(*args):
+    """What a `claude` command prints, or "" when it fails."""
+    try:
+        return subprocess.run(
+            [CLAUDE_BIN, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, timeout=20, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def state_files():
+    """Every session's state file with its write time; differs once a state may have changed."""
+    seen = {}
+    for pattern in ("sessions/*.json", "jobs/*/state.json"):
+        for path in CLAUDE_DIR.glob(pattern):
+            try:
+                seen[path] = path.stat().st_mtime_ns
+            except OSError:  # the session ended in between
+                continue
+    return seen
+
+
+def find_transcript(session_id):
+    """The session's transcript, or None while nothing was said in it."""
+    # `claude remote-control` keeps its own in a folder below, empty until it is used.
+    for place in (f"{session_id}.jsonl", f"{session_id}/remote-control/{session_id}.jsonl"):
+        for path in CLAUDE_DIR.glob(f"projects/*/{place}"):
+            if path.stat().st_size:
+                return path
+    return None
+
+
+def ended_in_error(transcript):
+    """Whether the last thing in the conversation is an API error instead of a reply.
+
+    `claude agents` has no word for that: such a session is just idle.
+    """
+    with transcript.open("rb") as f:
+        f.seek(max(0, transcript.stat().st_size - TAIL))
+        lines = f.read().splitlines()
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:  # the first line of the tail is usually cut off
+            continue
+        if record.get("type") in ("assistant", "user") and not record.get("isSidechain"):
+            return bool(record.get("isApiErrorMessage"))
+    return False
+
+
+def describe(entry):
+    """Add what `claude agents --json` leaves out about a running session."""
+    since = read_json(CLAUDE_DIR / "sessions" / f"{entry['pid']}.json").get("statusUpdatedAt")
+    if since:
+        entry["since"] = since
+    if entry.get("status") == "idle":
+        transcript = find_transcript(entry.get("sessionId"))
+        if transcript is None:  # opened, or kept open for Remote Control, but never used
+            entry["unused"] = True
+        elif ended_in_error(transcript):
+            entry["error"] = True
+
+
+def session_list():
+    """The open sessions as one line of JSON, or None when Claude Code does not say."""
+    try:
+        entries = json.loads(claude("agents", "--json"))
+    except ValueError:
+        return None
+    for entry in entries:
+        if entry.get("pid"):
+            describe(entry)
+    return json.dumps(entries)
+
+
+def main():
+    # A Claude Code without the subcommand reads "agents" as a prompt and starts a
+    # session, so make sure it is one. --help never starts a session either way.
+    if not claude("agents", "--help").startswith("Usage: claude agents"):
+        sys.exit(f"{CLAUDE_BIN} cannot list sessions")
+
+    # One line per list. Written whole and renamed into place, so the server never
+    # reads half a list; the write also stamps it with the server's clock, which is
+    # the one its staleness check measures against.
+    receive = (
+        f"d={shlex.quote(f'{REMOTE_ROOT}/{MACHINE}')}; mkdir -p \"$d\" && cd \"$d\" &&"
+        " while IFS= read -r list; do"
+        " printf '%s' \"$list\" > .agents.json.tmp && mv .agents.json.tmp agents.json; done"
+    )
+    ssh = subprocess.Popen(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=10",
+         "-o", "ServerAliveCountMax=2", TARGET, receive],
+        stdin=subprocess.PIPE, text=True,
+    )
+    seen = sent = None
+    sent_at = 0.0
+    while ssh.poll() is None:
+        files = state_files()
+        due = time.time() - sent_at >= HEARTBEAT
+        if due or files != seen:
+            seen = files
+            sessions = session_list()
+            if sessions and (due or sessions != sent):
+                print(sessions, file=ssh.stdin, flush=True)
+                sent, sent_at = sessions, time.time()
+        time.sleep(POLL)
+    sys.exit(f"connection to {TARGET} lost")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        sys.exit(f"connection to {TARGET} lost")

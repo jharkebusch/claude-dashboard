@@ -6,6 +6,7 @@ ingest.py keeps in step with ~/.claude/projects. Standard library only.
     python3 serve.py            # http://127.0.0.1:7581
 """
 
+import hmac
 import json
 import os
 import re
@@ -41,6 +42,8 @@ CONFIG["local_host"] = (
 CONFIG["limits_host"] = os.environ.get("DASHBOARD_LIMITS_HOST", CONFIG.get("limits_host", ""))
 CONFIG["host"] = os.environ.get("DASHBOARD_HOST", CONFIG["host"])
 CONFIG["port"] = int(os.environ.get("DASHBOARD_PORT", CONFIG["port"]))
+# What a device has to send to read /api/sessions. Empty turns that address off.
+DEVICE_TOKEN = os.environ.get("DASHBOARD_DEVICE_TOKEN", "")
 DATA = Path(os.environ.get("DATA_DIR", str(BASE / "data")))
 
 RANGES = {"24h": 1, "7d": 7, "30d": 30, "90d": 90, "all": None}
@@ -59,6 +62,17 @@ LIVE_WINDOW = 300               # wrote this recently -> shown as running
 OPEN_WINDOW = 900               # wrote this recently -> still listed, marked idle
 AGENTS_STALE = 180              # a machine's session list older than this is not trusted
 LONG_SESSIONS_LIMIT = 20
+DEVICE_STALE = 90               # the same, for a device that shows sessions as current
+# What a device shows, the ones that need you first, and for how many seconds. An
+# approval and a working session stay as long as they last.
+DEVICE_STATUSES = {
+    "approval": float("inf"),
+    "error": 12 * 3600,
+    "input": 12 * 3600,
+    "working": float("inf"),
+    "done": 15 * 60,
+}
+APPROVALS = {"permission prompt", "sandbox request", "worker request"}
 DEFAULT_BRANCHES = "('main', 'master', 'HEAD', '')"
 HOME_PREFIX = re.compile(r"^(/home/[^/]+|/Users/[^/]+|/root)(?=/|$)")
 
@@ -862,12 +876,12 @@ def session_progress(ids):
     return progress
 
 
-def machine_agents():
+def machine_agents(stale=AGENTS_STALE):
     """Each machine's open sessions, from the `agents.json` its sync uploads.
 
     {machine: {session id: entry}}, where an entry is one row of that machine's
-    `claude agents --json`. A machine whose list is missing or older than
-    AGENTS_STALE is left out, so its sessions read as unknown rather than ended.
+    `claude agents --json`. A machine whose list is missing or older than `stale`
+    seconds is left out, so its sessions read as unknown rather than ended.
     The age is the file's mtime on this server — the sync uploads it without
     preserving times — so the two machines' clocks are never compared.
     """
@@ -876,7 +890,7 @@ def machine_agents():
     for host, directory in ingest.host_dirs(CONFIG["claude_dir"], CONFIG["local_host"]):
         path = directory / "agents.json"
         try:
-            if now - path.stat().st_mtime > AGENTS_STALE:
+            if now - path.stat().st_mtime > stale:
                 continue
             entries = json.loads(path.read_text())
         except (OSError, ValueError):
@@ -886,6 +900,50 @@ def machine_agents():
                 e["sessionId"]: e for e in entries if isinstance(e, dict) and e.get("sessionId")
             }
     return machines
+
+
+def device_status(entry):
+    """One of DEVICE_STATUSES for a running session's entry."""
+    if entry.get("error") or entry.get("state") == "failed":
+        return "error"
+    if entry.get("status") == "waiting":
+        return "approval" if entry.get("waitingFor") in APPROVALS else "input"
+    if entry.get("status") == "idle":
+        # Only a background session says whether its turn ended with a question.
+        return {"blocked": "input", "working": "working"}.get(entry.get("state"), "done")
+    return "working"
+
+
+def device_sessions():
+    """The running sessions for a small display, and the machines that went silent."""
+    now = time.time()
+    machines = machine_agents(DEVICE_STALE)
+    rows = []
+    for machine, entries in machines.items():
+        for sid, entry in entries.items():
+            # Without a process it was stopped, however long ago.
+            if not entry.get("pid") or entry.get("unused"):
+                continue
+            status = device_status(entry)
+            since = entry.get("since") or entry["startedAt"]
+            if now - since / 1000 > DEVICE_STATUSES[status]:
+                continue
+            rows.append({
+                "id": sid,
+                "machine": machine,
+                # ~/Projects/api/.claude/worktrees/fix -> api
+                "project": short_path(entry["cwd"]).split("/")[:3][-1],
+                "title": entry.get("name") or "",
+                "status": status,
+                "since": since,
+            })
+    order = list(DEVICE_STATUSES)
+    rows.sort(key=lambda r: (order.index(r["status"]), r["since"]))
+    silent = [
+        host for host, directory in ingest.host_dirs(CONFIG["claude_dir"], CONFIG["local_host"])
+        if host not in machines and (directory / "agents.json").exists()
+    ]
+    return {"sessions": rows, "silent": silent}
 
 
 # Background sessions, sessions started from a handoff, and anything compacted:
@@ -1222,6 +1280,12 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/stream":
             return self.stream()
 
+        if url.path == "/api/sessions" and DEVICE_TOKEN:
+            sent = self.headers.get("Authorization", "").encode()
+            if not hmac.compare_digest(sent, f"Bearer {DEVICE_TOKEN}".encode()):
+                return self._send(401, b"wrong token", "text/plain; charset=utf-8")
+            return self.device_stream()
+
         return self._send(404, b"not found", "text/plain; charset=utf-8")
 
     def do_POST(self):
@@ -1242,7 +1306,7 @@ class Handler(BaseHTTPRequestHandler):
         ).encode()
         return self._send(200, payload, "application/json")
 
-    def stream(self):
+    def _start_stream(self):
         # No Content-Length, so the body is framed by the connection closing —
         # EventSource reads until EOF and reconnects on its own.
         self.close_connection = True
@@ -1251,6 +1315,31 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
+
+    def device_stream(self):
+        """Every open session, sent whole on each change.
+
+        The comment in between tells the device that the line is still up, so it can
+        stop showing sessions soon after it goes down.
+        """
+        self._start_stream()
+        sent = None
+        beat = time.time()
+        try:
+            while True:
+                sessions = json.dumps(device_sessions())
+                if sessions != sent:
+                    sent, beat = sessions, time.time()
+                    self.wfile.write(f"data: {sessions}\n\n".encode())
+                elif time.time() - beat > 5:
+                    beat = time.time()
+                    self.wfile.write(b": keep-alive\n\n")
+                time.sleep(1)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def stream(self):
+        self._start_stream()
         sent = -1
         beat = time.time()
         try:
