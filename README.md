@@ -154,7 +154,7 @@ The answer is an event stream. Every change sends the whole list, and a comment
 every five seconds says the line is still up:
 
 ```
-data: {"sessions": [{"id": "…", "machine": "laptop", "project": "api", "title": "Fix the login", "status": "working", "since": 1798048255289}], "requests": [], "silent": []}
+data: {"sessions": [{"id": "…", "machine": "laptop", "project": "api", "title": "Fix the login", "status": "working", "since": 1798048255289, "over_mark": null}], "requests": [], "silent": [], "limits": [{"window": "week", "percent": 71, "resets": 1798185892545}]}
 ```
 
 | `status` | Meaning | Listed for |
@@ -170,11 +170,24 @@ They come in that order, the longest wait first. `since` is when the status
 changed, in milliseconds. `silent` names the machines whose list is older than 90
 seconds; their sessions are left out rather than shown as current. Only a
 background session says that its turn ended with a question, any other one reads as
-`done`.
+`done`. `over_mark` is the size of a session in tokens once it is past the handoff
+mark, else `null`. `limits` holds the plan's `week` and its five-hour `session`; a
+number older than 30 minutes, or from a window that is over, is left out.
+
+`GET /api/sessions/<id>` says more about one session of that list, any other id is a
+404:
+
+```
+{"message": {"text": "All tests pass.", "at": 1798048255289}, "branch": "main", "prs": ["api#12"], "context": 189209, "mark": 300000}
+```
+
+`message` is the last thing Claude said, or `null`. It comes from the transcripts and
+is as old as their last upload. Whoever holds the token can read it, so think about
+where the display stands.
 
 The page itself has no login, so a device that should see nothing else needs a
-way in that only leads to `/api/sessions` and `/api/answer`, such as a reverse
-proxy on a port of its own.
+way in that only leads to `/api/sessions`, what is below it, and `/api/answer`, such
+as a reverse proxy on a port of its own.
 
 ### Answering permissions on it
 
@@ -209,7 +222,8 @@ share that directory share the hook too, and add it to `~/.claude/settings.json`
 A request shows up in the stream as `{"id", "session", "machine", "project",
 "title", "tool", "text", "note", "questions", "since"}`: `text` is the whole
 command or plan, or every field of another tool, and `note` the folder and whatever
-else a command or plan came with. Characters that show as nothing, look like a
+else a command or plan came with. An `Edit` ends with its change as a diff, every
+line of it after `- `, `+ ` or two spaces. Characters that show as nothing, look like a
 space or reorder the text are spelled out, such as `\u{202e}`. One longer than
 32 KB is left to the terminal. The device answers with `POST /api/answer` and
 `{"id": "…", "answer": "allow"}` or `"deny"`; the first answer counts, a later one
