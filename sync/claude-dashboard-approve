@@ -102,10 +102,21 @@ def read_state(path):
         return {}
 
 
+def is_running(state):
+    """False when the session was killed and left its file behind."""
+    try:
+        os.kill(state["pid"], 0)
+    except OSError:
+        return False
+    return True
+
+
 def find_state_file(session_id):
     """The file in which Claude Code keeps the session's status, or None."""
     for path in CLAUDE_DIR.glob("sessions/*.json"):
-        if read_state(path).get("sessionId") == session_id:
+        state = read_state(path)
+        # A resumed session has the id of one that ended.
+        if state.get("sessionId") == session_id and is_running(state):
             return path
     return None
 
@@ -113,30 +124,22 @@ def find_state_file(session_id):
 def open_dialog(state_file):
     """Tells one open dialog of the session from the next, None while there is none."""
     state = read_state(state_file) if state_file else {}
-    if state.get("status") != "waiting":
-        return None
-    try:
-        os.kill(state["pid"], 0)
-    except OSError:  # the session was killed and left its file behind
-        return None
-    return state["statusUpdatedAt"]
+    return state["statusUpdatedAt"] if state.get("status") == "waiting" and is_running(state) else None
 
 
-def wait_for_answer(server, rid, state_file, held_up, has_device):
+def wait_for_answer(server, rid, state_file, is_subagent, has_device):
     """The reply with the device's answer, or None once the request is over without one."""
     started = heard = time.monotonic()
     asked = 0.0
     dialog = None
     while True:
         now = time.monotonic()
-        if not held_up:
+        if not is_subagent:  # an open dialog is not the subagent's
             current = open_dialog(state_file)
-            if dialog is None:
-                dialog = current
-                held_up = current is None and now - started > DIALOG
-            elif current != dialog:
+            if dialog and current != dialog:
                 return None
-        if held_up and (not has_device or now - started > HELD_UP):
+            dialog = current
+        if not dialog and now - started > (HELD_UP if has_device else DIALOG):
             return None
         if now - asked >= POLL:
             asked = now
@@ -177,6 +180,8 @@ def decide(tool, given, reply):
 
 
 def main():
+    if not SETTINGS.exists():  # this machine does not use the dashboard
+        return
     call = json.load(sys.stdin)
     config = settings()
     server = Server(config["DASHBOARD_URL"], config["DASHBOARD_HOOK_TOKEN"])

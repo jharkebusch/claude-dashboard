@@ -950,7 +950,7 @@ def read_questions(fields):
         questions = [
             {
                 "question": visible(q["question"]),
-                "multiple": q.get("multiSelect", False),
+                "multiple": q.get("multiSelect") is True,
                 "options": [
                     {"label": visible(o["label"]), "description": visible(o["description"])}
                     for o in q["options"]
@@ -977,7 +977,12 @@ def choices_fit(choices, questions):
 
 
 def add_request(body):
-    """Keep a machine's request until it is answered, and return its id."""
+    """Keep a machine's request until it is answered, and return its id.
+
+    ValueError when it asks something that the device could not show.
+    """
+    if body["tool"] == "ExitPlanMode" and not body["input"].get("plan"):
+        raise ValueError
     text, note = describe_input(body["tool"], body["input"])
     questions = read_questions(body["input"]) if body["tool"] == "AskUserQuestion" else []
     folder = visible(f"folder: {short_path(body['cwd'])}".replace("\n", "\n    "))

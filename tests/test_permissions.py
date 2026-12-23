@@ -251,6 +251,10 @@ class AddressTest(PermissionsCase):
             self.assertEqual(self.call("POST", "/api/permissions", "hook", body)[0], 400, questions)
         self.assertEqual(serve.open_requests(), [])
 
+    def test_a_plan_without_its_text_is_refused(self):
+        body = {**ASK, "tool": "ExitPlanMode", "input": {"planFilePath": "/a.md"}}
+        self.assertEqual(self.call("POST", "/api/permissions", "hook", body)[0], 400)
+
     def test_a_request_that_is_too_long_or_incomplete_is_refused(self):
         for body in ({**ASK, "input": {"command": "x" * serve.REQUEST_MAX_BYTES}}, {"tool": "Bash"}):
             self.assertEqual(self.call("POST", "/api/permissions", "hook", body)[0], 400)
@@ -394,6 +398,24 @@ class HookTest(PermissionsCase):
         self.assertIsNone(self.decision(self.start(agent_id="a")))
         self.assertLess(time.monotonic() - started, 10)
 
+    def test_a_resumed_session_is_not_taken_for_the_one_that_ended(self):
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait()
+        self.set_status("waiting")
+        running = self.home / ".claude" / "sessions" / "1.json"
+        state = json.loads(running.read_text())
+        for name in ("0.json", "2.json"):  # found before or after it
+            running.with_name(name).write_text(json.dumps({**state, "pid": ended.pid}))
+        hook = self.start()
+        self.request()
+        time.sleep(0.5)
+        self.set_status("busy")
+        self.assertIsNone(self.decision(hook))
+
+    def test_a_machine_without_the_settings_is_left_alone(self):
+        (self.home / ".config" / "claude-dashboard-sync.env").unlink()
+        self.assertIsNone(self.decision(self.start()))
+
     def test_a_server_that_is_off_gives_no_decision(self):
         self.configure(1)
         self.assertIsNone(self.decision(self.start()))
@@ -464,20 +486,33 @@ class TransportTest(unittest.TestCase):
 class HeldUpTest(PermissionsCase):
     """How long the hook waits when the session shows no dialog in the meantime."""
 
-    def seconds_waited(self, held_up):
+    def seconds_waited(self, is_subagent, state_file=None):
         server = approve.Server("http://127.0.0.1:%d" % self.serve()[1], "hook")
         self.addCleanup(server.close)
         started = time.monotonic()
         with mock.patch.multiple(approve, HELD_UP=1, DIALOG=0.3):
-            answer = approve.wait_for_answer(server, serve.add_request(ASK), None, held_up, True)
+            answer = approve.wait_for_answer(server, serve.add_request(ASK), state_file, is_subagent, True)
         self.assertIsNone(answer)
         return time.monotonic() - started
 
     def test_a_subagent_gets_its_dialog_after_a_while(self):
-        self.assertGreaterEqual(self.seconds_waited(held_up=True), 1)
+        self.assertGreaterEqual(self.seconds_waited(is_subagent=True), 1)
 
     def test_a_session_without_a_dialog_counts_as_held_up(self):
-        self.assertGreaterEqual(self.seconds_waited(held_up=False), 1)
+        self.assertGreaterEqual(self.seconds_waited(is_subagent=False), 1)
+
+    def test_a_dialog_that_opens_late_is_still_watched(self):
+        state_file = self.root / "1.json"
+
+        def write(status):
+            state_file.write_text(json.dumps({"pid": os.getpid(), "status": status, "statusUpdatedAt": 1}))
+
+        for delay, status in ((0.6, "waiting"), (2, "busy")):
+            timer = threading.Timer(delay, write, (status,))
+            timer.start()
+            self.addCleanup(timer.cancel)
+        # Longer than HELD_UP because the dialog is open, and no longer than that.
+        self.assertAlmostEqual(self.seconds_waited(is_subagent=False, state_file=state_file), 2.2, delta=0.4)
 
 
 if __name__ == "__main__":
