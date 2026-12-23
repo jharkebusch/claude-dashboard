@@ -102,7 +102,7 @@ to run it. `sync/claude-dashboard-agents` is a small service next to it that
 uploads the list of open sessions as soon as one of them changes:
 
 ```bash
-install -m 755 sync/claude-dashboard-{sync,agents} ~/.local/bin/
+install -m 755 sync/claude-dashboard-{sync,agents,approve} ~/.local/bin/
 install -m 644 sync/*.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now claude-dashboard-sync.timer claude-dashboard-agents.service
@@ -117,6 +117,7 @@ Settings go in `~/.config/claude-dashboard-sync.env`:
 | `DASHBOARD_REMOTE_ROOT` | `/srv/data/claude-dashboard/hosts` | the directory of machines on it |
 | `DASHBOARD_MACHINE` | `hostname -s` | this machine's name, and its directory |
 | `DASHBOARD_SYNC_CREDENTIALS` | `0` | also copy `.credentials.json` — see below |
+| `DASHBOARD_URL`, `DASHBOARD_HOOK_TOKEN` | none | only for [answering permissions](#answering-permissions-on-it) |
 | `DASHBOARD_CLAUDE_BIN` | `~/.local/bin/claude` | the Claude Code binary that list comes from. An absolute path, because a systemd user unit has no `~/.local/bin` on its `PATH`. |
 
 It never passes `--delete`. Claude Code prunes transcripts after about a month
@@ -153,12 +154,13 @@ The answer is an event stream. Every change sends the whole list, and a comment
 every five seconds says the line is still up:
 
 ```
-data: {"sessions": [{"id": "…", "machine": "laptop", "project": "api", "title": "Fix the login", "status": "approval", "since": 1798048255289}], "silent": []}
+data: {"sessions": [{"id": "…", "machine": "laptop", "project": "api", "title": "Fix the login", "status": "working", "since": 1798048255289}], "requests": [], "silent": []}
 ```
 
 | `status` | Meaning | Listed for |
 |---|---|---|
-| `approval` | waits for you to allow something | as long as it lasts |
+| `approval` | waits for you to allow something, see `requests` | as long as it lasts |
+| `terminal` | has a dialog open that can only be answered there | an approval as long as it lasts, a question 12 hours |
 | `error` | the last turn ended in an API error | 12 hours |
 | `input` | asked you something | 12 hours |
 | `working` | a turn is running | as long as it lasts |
@@ -168,10 +170,55 @@ They come in that order, the longest wait first. `since` is when the status
 changed, in milliseconds. `silent` names the machines whose list is older than 90
 seconds; their sessions are left out rather than shown as current. Only a
 background session says that its turn ended with a question, any other one reads as
-`done`. What a session wants to run is never part of the list.
+`done`.
 
 The page itself has no login, so a device that should see nothing else needs a
-way in that only leads to this path, such as a reverse proxy on a port of its own.
+way in that only leads to `/api/sessions` and `/api/answer`, such as a reverse
+proxy on a port of its own.
+
+### Answering permissions on it
+
+The device can answer Claude Code's permission requests. Whoever holds its token
+can then allow commands on your machines, so keep both tokens to yourself and the
+server off the internet.
+
+`sync/claude-dashboard-approve` is a `PermissionRequest` hook. Set
+`DASHBOARD_HOOK_TOKEN` on the server, a second `openssl rand -hex 32`, and on each
+machine add to `~/.config/claude-dashboard-sync.env`, which nobody else should be
+able to read (`chmod 600`):
+
+```
+DASHBOARD_URL=https://dashboard.example.ts.net
+DASHBOARD_HOOK_TOKEN=…
+```
+
+The address has to be `https`, except for `http://127.0.0.1`. Then add the hook to
+`~/.claude/settings.json`:
+
+```json
+"PermissionRequest": [
+    { "hooks": [{ "type": "command", "command": "~/.local/bin/claude-dashboard-approve", "timeout": 43200 }] }
+]
+```
+
+A request shows up in the stream as `{"id", "session", "machine", "project",
+"title", "tool", "text", "note", "since"}`: `text` is the whole command, or every
+field of another tool, and `note` whatever else a command came with. Characters
+that would hide or reorder part of it are spelled out, such as `\u{202e}`. The
+device answers with `POST /api/answer` and `{"id": "…", "answer": "allow"}` or
+`"deny"`; the first answer counts, a later one gets a 409.
+
+It never allows anything by itself. Without a connection within a second, without
+an answer, or after any error the hook says nothing and Claude Code's own dialog
+decides. That dialog stays usable all the time, and answering there takes the
+request off the device. Two cases have no dialog while the hook runs, a subagent
+and `claude -p`; there it waits 20 seconds at most, and not at all without a
+device. `AskUserQuestion` and `ExitPlanMode` need more than a yes or no and are
+left to the terminal.
+
+Requests are kept in memory only and never logged. One that its machine stopped
+asking about, because the session ended or the machine went to sleep, is dropped
+after 10 seconds.
 
 ### Plan limits across machines
 
