@@ -8,9 +8,11 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 # See test_long_sessions.py: serve.py opens its database at import time.
 _TMP = tempfile.TemporaryDirectory()
@@ -109,7 +111,73 @@ class DeviceSessionsTest(unittest.TestCase):
         self.assertEqual(self.statuses(), [("here", "working")])
         self.assertEqual(serve.device_sessions()["silent"], ["laptop"])
 
-    def get(self, token):
+    def limits(self, age=0, **gauges):
+        patch = mock.patch.dict(serve._state, limits={"ok": True, "fetched_at": time.time() - age, **gauges})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return serve.device_sessions()["limits"]
+
+    def test_the_plan_limits_come_with_their_reset(self):
+        reset = datetime.fromtimestamp(int(time.time()) + 3600, timezone.utc)
+        week = {"utilization": 71.4, "resets_at": reset.isoformat()}
+        self.assertEqual(self.limits(seven_day=week, five_hour={"utilization": 0.0, "resets_at": None}), [
+            {"window": "week", "percent": 71, "resets": int(reset.timestamp() * 1000)},
+            {"window": "session", "percent": 0, "resets": None},
+        ])
+
+    def test_limits_read_too_long_ago_are_left_out(self):
+        self.assertEqual(self.limits(age=serve.LIMITS_STALE + 5, seven_day={"utilization": 71.0, "resets_at": None}), [])
+
+    def test_a_limit_past_its_reset_is_left_out(self):
+        self.assertEqual(self.limits(seven_day=None, five_hour={"utilization": 90.0, "resets_at": "2026-01-01T00:00:00Z"}), [])
+
+    def test_a_session_above_the_handoff_mark_says_how_large_it_is(self):
+        self.upload(entry("large", "busy", 3), entry("small", "busy", 2), entry("unknown", "busy"))
+        with mock.patch.dict(serve.CONFIG, handoff_tokens=300_000), \
+                mock.patch.dict(serve._state, contexts={"large": 331_079, "small": 299_999}):
+            sizes = [s["over_mark"] for s in serve.device_sessions()["sessions"]]
+        self.assertEqual(sizes, [331_079, None, None])
+
+    def transcript(self, *records, sid="s", machine="wsl"):
+        path = self.root / machine / "projects" / "uni" / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(r if isinstance(r, str) else json.dumps(r) for r in records))
+
+    @staticmethod
+    def said(*blocks, **more):
+        return {"type": "assistant", "timestamp": "2026-12-23T21:00:00.000Z", "message": {"content": list(blocks)}, **more}
+
+    def test_the_details_hold_the_last_thing_claude_said(self):
+        self.upload(entry("s", "busy"))
+        self.transcript(
+            '{"cut off',
+            self.said({"type": "text", "text": "Earlier"}),
+            self.said({"type": "text", "text": "All tests pass."}),
+            self.said({"type": "tool_use", "name": "Bash", "input": {}}),
+            self.said({"type": "text", "text": "From a subagent"}, isSidechain=True),
+            {"type": "user", "message": {"content": "Thanks"}},
+        )
+        self.assertEqual(serve.session_details("s")["message"], {"text": "All tests pass.", "at": 1798059600000})
+
+    def test_a_session_without_a_transcript_has_details_without_a_message(self):
+        self.upload(entry("s", "busy"))
+        details = serve.session_details("s")
+        self.assertEqual((details["message"], details["branch"], details["prs"], details["context"]), (None, "", [], 0))
+
+    def test_only_a_session_in_the_list_has_details(self):
+        self.upload(entry("old", "idle", 60))
+        self.transcript(self.said({"type": "text", "text": "Done"}), sid="old")
+        self.assertIsNone(serve.session_details("old"))
+        self.assertIsNone(serve.session_details("*"))
+
+    def test_the_details_need_the_devices_token(self):
+        serve.DEVICE_TOKEN = "right"
+        self.upload(entry("s", "busy"))
+        self.assertEqual(self.get("wrong", "/api/sessions/s")[0], 401)
+        self.assertEqual(self.get("right", "/api/sessions/s")[0], 200)
+        self.assertEqual(self.get("right", "/api/sessions/other")[0], 404)
+
+    def get(self, token, path="/api/sessions"):
         server = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
@@ -117,7 +185,7 @@ class DeviceSessionsTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         connection = http.client.HTTPConnection(*server.server_address, timeout=5)
         self.addCleanup(connection.close)
-        connection.request("GET", "/api/sessions", headers={"Authorization": f"Bearer {token}"})
+        connection.request("GET", path, headers={"Authorization": f"Bearer {token}"})
         response = connection.getresponse()
         return response.status, response.readline().decode()
 
