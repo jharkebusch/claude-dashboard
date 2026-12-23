@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep the dashboard up to date on open Claude Code sessions
+
+[Service]
+EnvironmentFile=-%h/.config/claude-dashboard-sync.env
+ExecStart=%h/.local/bin/claude-dashboard-agents
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
