@@ -196,15 +196,20 @@ The address has to be `https`, except for `http://127.0.0.1`. Then add the hook 
 `~/.claude/settings.json`:
 
 ```json
-"PermissionRequest": [
-    { "hooks": [{ "type": "command", "command": "~/.local/bin/claude-dashboard-approve", "timeout": 43200 }] }
-]
+{
+    "hooks": {
+        "PermissionRequest": [
+            { "hooks": [{ "type": "command", "command": "~/.local/bin/claude-dashboard-approve", "timeout": 43200 }] }
+        ]
+    }
+}
 ```
 
 A request shows up in the stream as `{"id", "session", "machine", "project",
 "title", "tool", "text", "note", "since"}`: `text` is the whole command, or every
-field of another tool, and `note` whatever else a command came with. Characters
-that would hide or reorder part of it are spelled out, such as `\u{202e}`. The
+field of another tool, and `note` the folder and whatever else a command came
+with. Characters that show as nothing, look like a space or reorder the text are
+spelled out, such as `\u{202e}`. One longer than 32 KB is left to the terminal. The
 device answers with `POST /api/answer` and `{"id": "…", "answer": "allow"}` or
 `"deny"`; the first answer counts, a later one gets a 409.
 
@@ -212,8 +217,8 @@ It never allows anything by itself. Without a connection within a second, withou
 an answer, or after any error the hook says nothing and Claude Code's own dialog
 decides. That dialog stays usable all the time, and answering there takes the
 request off the device. Two cases have no dialog while the hook runs, a subagent
-and `claude -p`; there it waits 20 seconds at most, and not at all without a
-device. `AskUserQuestion` and `ExitPlanMode` need more than a yes or no and are
+and `claude -p`; there it waits about 20 seconds, and without a device a second at
+most. `AskUserQuestion` and `ExitPlanMode` need more than a yes or no and are
 left to the terminal.
 
 Requests are kept in memory only and never logged. One that its machine stopped

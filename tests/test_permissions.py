@@ -78,7 +78,7 @@ class RequestTest(PermissionsCase):
         self.assertAlmostEqual(request.pop("since") / 1000, time.time(), delta=5)
         self.assertEqual(request, {
             "id": rid, "session": "s", "machine": "laptop", "project": "uni", "title": "Fix it",
-            "tool": "Bash", "text": "make test", "note": "",
+            "tool": "Bash", "text": "make test", "note": "folder: ~/Projects/uni",
         })
 
     def test_an_answer_reaches_the_machine_once(self):
@@ -104,6 +104,17 @@ class RequestTest(PermissionsCase):
         serve._requests[rid]["seen"] -= serve.REQUEST_SILENT + 1
         self.assertFalse(serve.answer_request(rid, "allow"))
         self.assertEqual(serve.open_requests(), [])
+
+    def test_an_answer_is_not_handed_to_a_machine_that_was_asleep(self):
+        rid = serve.add_request(ASK)
+        serve.answer_request(rid, "allow")
+        serve._requests[rid]["seen"] -= serve.REQUEST_SILENT + 1
+        self.assertIsNone(serve.poll_request(rid))
+
+    def test_a_forgotten_request_does_not_stay_in_memory_without_a_device(self):
+        serve._requests[serve.add_request(ASK)]["seen"] -= serve.REQUEST_SILENT + 1
+        rid = serve.add_request(ASK)
+        self.assertEqual(list(serve._requests), [rid])
 
     def test_a_session_with_a_request_needs_an_approval_whatever_its_status(self):
         self.list_session("idle", since=1)
@@ -144,6 +155,12 @@ class InputTest(unittest.TestCase):
             serve.visible("a\u202eb\u200bc\rd\x1b[2Ke\tf\ng\u2028"),
             "a\\u{202e}b\\u{200b}c\\u{d}d\\u{1b}[2Ke\tf\ng\\u{2028}",
         )
+        for hidden in "\u00a0\ufe0f\u3164\u2800\u034f\U000e0100":
+            self.assertEqual(serve.visible(f"ls{hidden} -l"), f"ls\\u{{{ord(hidden):x}}} -l")
+
+    def test_a_value_cannot_pass_for_another_field(self):
+        text, _ = serve.describe_input("Write", {"content": "x\nfile_path: /tmp/a", "file_path": "/etc/passwd"})
+        self.assertEqual(text, "content: x\n    file_path: /tmp/a\nfile_path: /etc/passwd")
 
 
 class AddressTest(PermissionsCase):
@@ -184,6 +201,32 @@ class AddressTest(PermissionsCase):
         for body in ({**ASK, "input": {"command": "x" * serve.REQUEST_MAX_BYTES}}, {"tool": "Bash"}):
             self.assertEqual(self.call("POST", "/api/permissions", "hook", body)[0], 400)
         self.assertEqual(serve.open_requests(), [])
+
+    def test_a_body_that_was_not_read_is_not_taken_for_the_next_request(self):
+        inner = "GET /api/nothing HTTP/1.1\r\nHost: x\r\n\r\n"
+        for path in ("/api/nothing", "/api/permissions"):
+            with socket.create_connection(self.serve(), timeout=5) as line:
+                line.sendall(
+                    f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {len(inner)}\r\n\r\n{inner}".encode()
+                )
+                replies = b"".join(iter(lambda: line.recv(4096), b""))
+            self.assertEqual(replies.count(b"HTTP/1.1 "), 1)
+
+    def test_a_reading_device_is_counted_until_it_leaves(self):
+        serve._devices = 0
+        connection = http.client.HTTPConnection(*self.serve(), timeout=5)
+        connection.request("GET", "/api/sessions", headers={"Authorization": "Bearer phone"})
+        response = connection.getresponse()
+        response.readline()
+        self.assertEqual(serve._devices, 1)
+        response.close()
+        connection.close()
+        for _ in range(100):  # the server notices with the next thing it sends
+            if serve._devices == 0:
+                break
+            serve.add_request(ASK)
+            time.sleep(0.1)
+        self.assertEqual(serve._devices, 0)
 
     def test_without_configured_tokens_the_addresses_do_not_exist(self):
         serve.HOOK_TOKEN = serve.DEVICE_TOKEN = ""
@@ -268,6 +311,21 @@ class HookTest(PermissionsCase):
         self.set_status("waiting")
         self.assertIsNone(self.decision(hook))
 
+    def test_two_requests_at_once_each_get_their_own_answer(self):
+        self.set_status("waiting")
+        first = self.start()
+        first_id = self.request()
+        second = self.start()
+        for _ in range(100):
+            if len(serve.open_requests()) == 2:
+                break
+            time.sleep(0.05)
+        second_id = serve.open_requests()[1]["id"]
+        serve.answer_request(second_id, "allow")
+        serve.answer_request(first_id, "deny")
+        self.assertEqual(self.decision(first)["behavior"], "deny")
+        self.assertEqual(self.decision(second)["behavior"], "allow")
+
     def test_being_stopped_withdraws_the_request(self):
         self.set_status("waiting")
         hook = self.start()
@@ -301,12 +359,37 @@ class HookTest(PermissionsCase):
         self.assertEqual(serve._requests, {})
 
 
+class TransportTest(unittest.TestCase):
+    def test_only_this_machine_is_reached_without_tls(self):
+        used = []
+
+        class Connection:
+            def __init__(self, host, *_args, **_kwargs):
+                used.append((host, self.kind))
+
+            def connect(self):
+                raise OSError
+
+            def close(self):
+                pass
+
+        plain = type("Plain", (Connection,), {"kind": "plain"})
+        tls = type("Tls", (Connection,), {"kind": "tls"})
+        with mock.patch.multiple(approve.http.client, HTTPConnection=plain, HTTPSConnection=tls):
+            for address in ("http://127.0.0.1:1", "http://dashboard.example", "https://dashboard.example"):
+                with self.assertRaises(ConnectionError):
+                    approve.Server(address, "hook").connect()
+        self.assertEqual(
+            used, [("127.0.0.1", "plain"), ("dashboard.example", "tls"), ("dashboard.example", "tls")]
+        )
+
+
 class HeldUpTest(PermissionsCase):
     """How long the hook waits when the session shows no dialog in the meantime."""
 
     def seconds_waited(self, held_up):
         server = approve.Server("http://127.0.0.1:%d" % self.serve()[1], "hook")
-        self.addCleanup(server.connection.close)
+        self.addCleanup(server.close)
         started = time.monotonic()
         with mock.patch.multiple(approve, HELD_UP=1, DIALOG=0.3):
             answer = approve.wait_for_answer(server, serve.add_request(ASK), None, held_up, True)

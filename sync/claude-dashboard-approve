@@ -52,43 +52,53 @@ def settings():
 
 class Server:
     def __init__(self, address, token):
-        url = urlsplit(address)
-        # Whoever can change a reply can allow commands, so only this machine goes without TLS.
-        local = url.hostname == "127.0.0.1"
-        kind = http.client.HTTPConnection if local else http.client.HTTPSConnection
-        self.connection = kind(url.hostname, url.port, timeout=CONNECT)
+        self.url = urlsplit(address)
         self.headers = {"Authorization": f"Bearer {token}"}
+        self.connection = None
 
     def connect(self):
-        self.connection.connect()
-        self.connection.sock.settimeout(REPLY)
-
-    def is_reachable(self):
         """Connect within CONNECT seconds, looking up the name included, which has no timeout."""
-        attempt = threading.Thread(target=self._try_to_connect, daemon=True)
-        attempt.start()
-        attempt.join(CONNECT)
-        return not attempt.is_alive() and self.connection.sock is not None
+        # Whoever can change a reply can allow commands, so only this machine goes without TLS.
+        local = self.url.hostname == "127.0.0.1"
+        kind = http.client.HTTPConnection if local else http.client.HTTPSConnection
+        connection = kind(self.url.hostname, self.url.port, timeout=CONNECT)
 
-    def _try_to_connect(self):
-        try:
-            self.connect()
-        except OSError:
+        def attempt():
+            try:
+                connection.connect()
+                connected.set()
+            except OSError:
+                connection.close()
+
+        connected = threading.Event()
+        thread = threading.Thread(target=attempt, daemon=True)
+        thread.start()
+        thread.join(CONNECT)
+        if not connected.is_set():
+            raise ConnectionError
+        connection.sock.settimeout(REPLY)
+        self.connection = connection
+
+    def close(self):
+        if self.connection:
             self.connection.close()
+        self.connection = None
 
     def call(self, method, path="", body=None):
         """The reply, or None when the server does not know the request (any more)."""
+        if self.connection is None:
+            self.connect()
         try:
-            if self.connection.sock is None:
-                self.connect()
             self.connection.request(
                 method, "/api/permissions" + path, body and json.dumps(body), self.headers
             )
             response = self.connection.getresponse()
             reply = json.loads(response.read())
         except (OSError, http.client.HTTPException, ValueError):
-            self.connection.close()
+            self.close()
             raise ConnectionError from None
+        if response.will_close:
+            self.close()
         return reply if response.status == 200 else None
 
 
@@ -144,8 +154,11 @@ def wait_for_answer(server, rid, state_file, held_up, has_device):
                     return None
             else:
                 heard = now
-                if reply is None or reply["answer"]:
-                    return reply and reply["answer"]
+                if reply is None:
+                    return None
+                # Checked, so that a reply that went astray never decides another request.
+                if reply["id"] == rid and reply["answer"]:
+                    return reply["answer"]
         time.sleep(0.2)
 
 
@@ -155,8 +168,6 @@ def main():
         return
     config = settings()
     server = Server(config["DASHBOARD_URL"], config["DASHBOARD_HOOK_TOKEN"])
-    if not server.is_reachable():
-        return
     # Claude Code ends the hook with this when its dialog is dismissed or the time is up.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     rid = answer = None
@@ -177,7 +188,7 @@ def main():
         return
     finally:
         if rid and not answer:
-            server.connection.close()  # it may have been stopped in the middle of a call
+            server.close()  # it may have been stopped in the middle of a call
             try:
                 server.call("DELETE", f"/{rid}")
             except ConnectionError:

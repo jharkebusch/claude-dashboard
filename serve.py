@@ -81,9 +81,13 @@ DEVICE_STATUSES = {
 APPROVALS = {"permission prompt", "sandbox request", "worker request"}
 REQUEST_SILENT = 10             # a request its machine stopped asking about is dropped
 REQUEST_SETTLED = 5             # until a machine's list shows that a dialog is closed
-REQUEST_MAX_BYTES = 256 * 1024
-# Control, format, surrogate, private and unassigned characters, line and paragraph separators.
-HIDDEN_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
+REQUEST_MAX_BYTES = 32 * 1024   # nobody judges more than that on a small display
+# Control, format, surrogate, private and unassigned characters and all separators,
+# and the ones of other categories that show as nothing.
+HIDDEN_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp", "Zs"}
+HIDDEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
 DEFAULT_BRANCHES = "('main', 'master', 'HEAD', '')"
 HOME_PREFIX = re.compile(r"^(/home/[^/]+|/Users/[^/]+|/root)(?=/|$)")
 
@@ -922,7 +926,7 @@ def machine_agents(stale=AGENTS_STALE):
 def visible(text):
     """The text with characters that show as nothing, or reorder it, spelled out."""
     def hidden(c):
-        return c not in "\n\t" and unicodedata.category(c) in HIDDEN_CATEGORIES
+        return c not in " \n\t" and (unicodedata.category(c) in HIDDEN_CATEGORIES or HIDDEN.match(c))
 
     return "".join(f"\\u{{{ord(c):x}}}" if hidden(c) else c for c in text)
 
@@ -931,8 +935,10 @@ def describe_input(tool, fields):
     """Everything a tool call would do: the command or all fields, and a note on the command."""
     fields = dict(fields)
     command = fields.pop("command", "") if tool == "Bash" else ""
+    # Indented, a further line of a value cannot pass for the next field.
     lines = "\n".join(
         f"{key}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
+        .replace("\n", "\n    ")
         for key, value in fields.items()
     )
     return (visible(command), visible(lines)) if command else (visible(lines), "")
@@ -941,17 +947,19 @@ def describe_input(tool, fields):
 def add_request(body):
     """Keep a machine's request until it is answered, and return its id."""
     text, note = describe_input(body["tool"], body["input"])
+    folder = visible(f"folder: {short_path(body['cwd'])}".replace("\n", "\n    "))
     now = time.time()
     rid = secrets.token_urlsafe(16)
     with _requests_lock:
+        _drop_silent_requests()
         _requests[rid] = {
             "id": rid,
             "session": body["session"],
             "machine": body["machine"],
-            "project": project_name(body["cwd"]),
+            "project": visible(project_name(body["cwd"])),
             "tool": visible(body["tool"]),
             "text": text,
-            "note": note,
+            "note": f"{folder}\n{note}".rstrip("\n"),
             "since": int(now * 1000),
             "seen": now,
             "answer": None,
@@ -967,15 +975,28 @@ def _drop_request(rid):
     return request
 
 
+def _drop_silent_requests():
+    """Forget the requests nobody asks about any more. Call it with the lock held."""
+    now = time.time()
+    for rid in [r["id"] for r in _requests.values() if now - r["seen"] > REQUEST_SILENT]:
+        _drop_request(rid)
+
+
 def poll_request(rid):
-    """The request as its machine sees it. An answer is handed over once."""
+    """What the machine that asked gets to know, None once the request is over.
+
+    An answer is handed over once, and not to a machine that was silent for a while:
+    after hours asleep it would run something allowed long ago.
+    """
     with _requests_lock:
+        _drop_silent_requests()
         request = _requests.get(rid)
-        if request and request["answer"]:
-            return _drop_request(rid)
-        if request:
-            request["seen"] = time.time()
-        return request
+        if not request:
+            return None
+        if request["answer"]:
+            _drop_request(rid)
+        request["seen"] = time.time()
+        return {"id": rid, "answer": request["answer"]}
 
 
 def withdraw_request(rid):
@@ -986,8 +1007,9 @@ def withdraw_request(rid):
 def answer_request(rid, answer):
     """Whether the answer counted: only the first one to a request still open does."""
     with _requests_lock:
+        _drop_silent_requests()
         request = _requests.get(rid)
-        if not request or request["answer"] or time.time() - request["seen"] > REQUEST_SILENT:
+        if not request or request["answer"]:
             return False
         request["answer"] = answer
         _settled[request["session"]] = time.time()
@@ -998,8 +1020,7 @@ def open_requests():
     """The requests without an answer, the longest wait first."""
     now = time.time()
     with _requests_lock:
-        for rid in [r["id"] for r in _requests.values() if now - r["seen"] > REQUEST_SILENT]:
-            _drop_request(rid)
+        _drop_silent_requests()
         for sid in [sid for sid, at in _settled.items() if now - at > REQUEST_SETTLED]:
             del _settled[sid]
         return [
@@ -1033,7 +1054,7 @@ def device_sessions():
     requests = open_requests()
     for request in requests:
         entry = machines.get(request["machine"], {}).get(request["session"], {})
-        request["title"] = entry.get("name") or ""
+        request["title"] = visible(entry.get("name") or "")
     asking = {r["session"] for r in requests}
     rows = []
     for machine, entries in machines.items():
@@ -1371,6 +1392,13 @@ PERMISSIONS = "/api/permissions"
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    unread_body = False
+
+    def parse_request(self):
+        parsed = super().parse_request()
+        if parsed:
+            self.unread_body = "Content-Length" in self.headers or "Transfer-Encoding" in self.headers
+        return parsed
 
     def log_message(self, *_args):
         pass
@@ -1380,6 +1408,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        # A body that was not read would be taken for the next request on the line.
+        if self.close_connection or self.unread_body:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1410,10 +1441,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if url.path.startswith(PERMISSIONS + "/") and HOOK_TOKEN:
             if self._has_token(HOOK_TOKEN):
-                request = poll_request(url.path.removeprefix(PERMISSIONS + "/"))
-                if not request:
-                    return self._send_json(404, {})
-                self._send_json(200, {"answer": request["answer"]})
+                reply = poll_request(url.path.removeprefix(PERMISSIONS + "/"))
+                self._send_json(200 if reply else 404, reply or {})
             return None
 
         return self._send(404, b"not found", "text/plain; charset=utf-8")
@@ -1432,7 +1461,6 @@ class Handler(BaseHTTPRequestHandler):
         sent = self.headers.get("Authorization", "").encode()
         if hmac.compare_digest(sent, f"Bearer {token}".encode()):
             return True
-        self.close_connection = True  # a body may still be on the line
         self._send(401, b"wrong token", "text/plain; charset=utf-8")
         return False
 
@@ -1445,9 +1473,10 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", ""))
             if not 0 < length <= REQUEST_MAX_BYTES:
                 raise ValueError
-            body = json.loads(self.rfile.read(length))
+            text = self.rfile.read(length)
+            self.unread_body = False
+            body = json.loads(text)
         except ValueError:
-            self.close_connection = True  # the rest of the body may still be on the line
             return None
         return body if isinstance(body, dict) else None
 
