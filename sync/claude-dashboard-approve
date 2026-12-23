@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Let a device answer Claude Code's permission requests.
+"""Let a device answer Claude Code's permission requests, questions and plans.
 
 A `PermissionRequest` hook. It sends the request to the dashboard, waits for the
 answer given on the device and prints it. In every other case, no connection, no
@@ -8,7 +8,7 @@ answer, any error, it prints nothing, and Claude Code's own dialog decides.
 Claude Code shows that dialog while the hook runs, and an answer there does not
 stop the hook, so this watches the session's state file for the dialog closing.
 For a subagent and for `claude -p` the dialog only comes, or the run only goes
-on, once the hook is over, so there it waits a short time only.
+on, once the hook is over, so there it waits a few minutes only.
 """
 
 import http.client
@@ -30,14 +30,7 @@ REPLY = 3          # seconds a reply may take
 POLL = 1           # seconds between two looks for an answer
 LOST = 10          # give up after this long without the server, which has dropped the request then
 DIALOG = 1         # a dialog that is not open after this long only opens once this ends
-HELD_UP = 20       # so wait no longer than this for it
-# These need more than a yes or no.
-QUESTIONS = {"AskUserQuestion", "ExitPlanMode"}
-
-DECISIONS = {
-    "allow": {"behavior": "allow"},
-    "deny": {"behavior": "deny", "message": "The user declined this on their phone."},
-}
+HELD_UP = 180      # so wait no longer than this for it
 
 
 def settings():
@@ -109,10 +102,21 @@ def read_state(path):
         return {}
 
 
+def is_running(state):
+    """False when the session was killed and left its file behind."""
+    try:
+        os.kill(state["pid"], 0)
+    except OSError:
+        return False
+    return True
+
+
 def find_state_file(session_id):
     """The file in which Claude Code keeps the session's status, or None."""
     for path in CLAUDE_DIR.glob("sessions/*.json"):
-        if read_state(path).get("sessionId") == session_id:
+        state = read_state(path)
+        # A resumed session has the id of one that ended.
+        if state.get("sessionId") == session_id and is_running(state):
             return path
     return None
 
@@ -120,30 +124,22 @@ def find_state_file(session_id):
 def open_dialog(state_file):
     """Tells one open dialog of the session from the next, None while there is none."""
     state = read_state(state_file) if state_file else {}
-    if state.get("status") != "waiting":
-        return None
-    try:
-        os.kill(state["pid"], 0)
-    except OSError:  # the session was killed and left its file behind
-        return None
-    return state["statusUpdatedAt"]
+    return state["statusUpdatedAt"] if state.get("status") == "waiting" and is_running(state) else None
 
 
-def wait_for_answer(server, rid, state_file, held_up, has_device):
-    """What was answered on the device, or None once the request is over without it."""
+def wait_for_answer(server, rid, state_file, is_subagent, has_device):
+    """The reply with the device's answer, or None once the request is over without one."""
     started = heard = time.monotonic()
     asked = 0.0
     dialog = None
     while True:
         now = time.monotonic()
-        if not held_up:
+        if not is_subagent:  # an open dialog is not the subagent's
             current = open_dialog(state_file)
-            if dialog is None:
-                dialog = current
-                held_up = current is None and now - started > DIALOG
-            elif current != dialog:
+            if dialog and current != dialog:
                 return None
-        if held_up and (not has_device or now - started > HELD_UP):
+            dialog = current
+        if not dialog and now - started > (HELD_UP if has_device else DIALOG):
             return None
         if now - asked >= POLL:
             asked = now
@@ -158,14 +154,35 @@ def wait_for_answer(server, rid, state_file, held_up, has_device):
                     return None
                 # Checked, so that a reply that went astray never decides another request.
                 if reply["id"] == rid and reply["answer"]:
-                    return reply["answer"]
+                    return reply
         time.sleep(0.2)
 
 
+def decide(tool, given, reply):
+    """What Claude Code is told about a reply to the tool's request with the input `given`."""
+    if reply["answer"] != "allow":
+        if tool == "ExitPlanMode":
+            message = "The user declined this plan on their phone. Ask what to change."
+        else:
+            message = "The user declined this on their phone."
+        return {"behavior": "deny", "message": message}
+    if tool == "AskUserQuestion":
+        answers = {
+            question["question"]: ", ".join(question["options"][i]["label"] for i in chosen)
+            for question, chosen in zip(given["questions"], reply["choices"])
+        }
+        return {"behavior": "allow", "updatedInput": {**given, "answers": answers}}
+    if tool == "ExitPlanMode":
+        # The first choice in the terminal, "Yes, and use auto mode". Without a mode it would be "accept edits".
+        auto = {"type": "setMode", "mode": "auto", "destination": "session"}
+        return {"behavior": "allow", "updatedInput": given, "updatedPermissions": [auto]}
+    return {"behavior": "allow"}
+
+
 def main():
-    call = json.load(sys.stdin)
-    if call["tool_name"] in QUESTIONS:
+    if not SETTINGS.exists():  # this machine does not use the dashboard
         return
+    call = json.load(sys.stdin)
     config = settings()
     server = Server(config["DASHBOARD_URL"], config["DASHBOARD_HOOK_TOKEN"])
     # Claude Code ends the hook with this when its dialog is dismissed or the time is up.
@@ -193,9 +210,10 @@ def main():
                 server.call("DELETE", f"/{rid}")
             except ConnectionError:
                 pass
-    if answer in DECISIONS:
+    if answer:
         print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PermissionRequest", "decision": DECISIONS[answer],
+            "hookEventName": "PermissionRequest",
+            "decision": decide(call["tool_name"], call["tool_input"], answer),
         }}))
 
 

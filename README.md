@@ -102,7 +102,7 @@ to run it. `sync/claude-dashboard-agents` is a small service next to it that
 uploads the list of open sessions as soon as one of them changes:
 
 ```bash
-install -m 755 sync/claude-dashboard-{sync,agents,approve} ~/.local/bin/
+install -m 755 sync/claude-dashboard-{sync,agents} ~/.local/bin/
 install -m 644 sync/*.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now claude-dashboard-sync.timer claude-dashboard-agents.service
@@ -178,9 +178,9 @@ proxy on a port of its own.
 
 ### Answering permissions on it
 
-The device can answer Claude Code's permission requests. Whoever holds its token
-can then allow commands on your machines, so keep both tokens to yourself and the
-server off the internet.
+The device can answer Claude Code's permission requests, questions and plans.
+Whoever holds its token can then allow commands on your machines, so keep both
+tokens to yourself and the server off the internet.
 
 `sync/claude-dashboard-approve` is a `PermissionRequest` hook. Set
 `DASHBOARD_HOOK_TOKEN` on the server, a second `openssl rand -hex 32`, and on each
@@ -192,34 +192,41 @@ DASHBOARD_URL=https://dashboard.example.ts.net
 DASHBOARD_HOOK_TOKEN=…
 ```
 
-The address has to be `https`, except for `http://127.0.0.1`. Then add the hook to
-`~/.claude/settings.json`:
+The address has to be `https`, except for `http://127.0.0.1`. Then
+`install -m 755 sync/claude-dashboard-approve ~/.claude/`, so that machines which
+share that directory share the hook too, and add it to `~/.claude/settings.json`:
 
 ```json
 {
     "hooks": {
         "PermissionRequest": [
-            { "hooks": [{ "type": "command", "command": "~/.local/bin/claude-dashboard-approve", "timeout": 43200 }] }
+            { "hooks": [{ "type": "command", "command": "~/.claude/claude-dashboard-approve", "timeout": 43200 }] }
         ]
     }
 }
 ```
 
 A request shows up in the stream as `{"id", "session", "machine", "project",
-"title", "tool", "text", "note", "since"}`: `text` is the whole command, or every
-field of another tool, and `note` the folder and whatever else a command came
-with. Characters that show as nothing, look like a space or reorder the text are
-spelled out, such as `\u{202e}`. One longer than 32 KB is left to the terminal. The
-device answers with `POST /api/answer` and `{"id": "…", "answer": "allow"}` or
-`"deny"`; the first answer counts, a later one gets a 409.
+"title", "tool", "text", "note", "questions", "since"}`: `text` is the whole
+command or plan, or every field of another tool, and `note` the folder and whatever
+else a command or plan came with. Characters that show as nothing, look like a
+space or reorder the text are spelled out, such as `\u{202e}`. One longer than
+32 KB is left to the terminal. The device answers with `POST /api/answer` and
+`{"id": "…", "answer": "allow"}` or `"deny"`; the first answer counts, a later one
+gets a 409.
+
+`questions` is empty except for `AskUserQuestion`. There it lists `{"question",
+"multiple", "options": [{"label", "description"}]}`, and to allow it the device adds
+`"choices": [[1], [0, 2]]`, for each question the indexes of the chosen options.
+Allowing a plan (`ExitPlanMode`) switches the session to auto mode, declining it
+makes Claude ask what to change.
 
 It never allows anything by itself. Without a connection within a second, without
 an answer, or after any error the hook says nothing and Claude Code's own dialog
 decides. That dialog stays usable all the time, and answering there takes the
 request off the device. Two cases have no dialog while the hook runs, a subagent
-and `claude -p`; there it waits about 20 seconds, and without a device a second at
-most. `AskUserQuestion` and `ExitPlanMode` need more than a yes or no and are
-left to the terminal.
+and `claude -p`; there it waits about 3 minutes, and without a device a second at
+most.
 
 Requests are kept in memory only and never logged. One that its machine stopped
 asking about, because the session ended or the machine went to sleep, is dropped
