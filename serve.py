@@ -10,10 +10,12 @@ import hmac
 import json
 import os
 import re
+import secrets
 import shlex
 import sqlite3
 import threading
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +46,8 @@ CONFIG["host"] = os.environ.get("DASHBOARD_HOST", CONFIG["host"])
 CONFIG["port"] = int(os.environ.get("DASHBOARD_PORT", CONFIG["port"]))
 # What a device has to send to read /api/sessions. Empty turns that address off.
 DEVICE_TOKEN = os.environ.get("DASHBOARD_DEVICE_TOKEN", "")
+# What a machine has to send to ask the device for a permission. Empty turns that off.
+HOOK_TOKEN = os.environ.get("DASHBOARD_HOOK_TOKEN", "")
 DATA = Path(os.environ.get("DATA_DIR", str(BASE / "data")))
 
 RANGES = {"24h": 1, "7d": 7, "30d": 30, "90d": 90, "all": None}
@@ -64,15 +68,26 @@ AGENTS_STALE = 180              # a machine's session list older than this is no
 LONG_SESSIONS_LIMIT = 20
 DEVICE_STALE = 90               # the same, for a device that shows sessions as current
 # What a device shows, the ones that need you first, and for how many seconds. An
-# approval and a working session stay as long as they last.
+# approval and a working session stay as long as they last. "terminal" is an open
+# dialog the device cannot answer.
 DEVICE_STATUSES = {
     "approval": float("inf"),
+    "terminal": float("inf"),
     "error": 12 * 3600,
     "input": 12 * 3600,
     "working": float("inf"),
     "done": 15 * 60,
 }
 APPROVALS = {"permission prompt", "sandbox request", "worker request"}
+REQUEST_SILENT = 10             # a request its machine stopped asking about is dropped
+REQUEST_SETTLED = 5             # until a machine's list shows that a dialog is closed
+REQUEST_MAX_BYTES = 32 * 1024   # nobody judges more than that on a small display
+# Control, format, surrogate, private and unassigned characters and all separators,
+# and the ones of other categories that show as nothing.
+HIDDEN_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp", "Zs"}
+HIDDEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
 DEFAULT_BRANCHES = "('main', 'master', 'HEAD', '')"
 HOME_PREFIX = re.compile(r"^(/home/[^/]+|/Users/[^/]+|/root)(?=/|$)")
 
@@ -88,6 +103,12 @@ _state = {
     "limits_interval": 0.0,
     "last_limits_attempt": 0.0,
 }
+
+# Permission requests by id. Only ever in memory: a command can hold a secret.
+_requests = {}
+_settled = {}                   # session id -> when its last request was settled
+_devices = 0                    # devices reading the session list right now
+_requests_lock = threading.Lock()
 
 DATA.mkdir(parents=True, exist_ok=True)
 DB = ingest.connect(str(DATA / "usage.db"), CONFIG["local_host"])
@@ -902,6 +923,117 @@ def machine_agents(stale=AGENTS_STALE):
     return machines
 
 
+def visible(text):
+    """The text with characters that show as nothing, or reorder it, spelled out."""
+    def hidden(c):
+        return c not in " \n\t" and (unicodedata.category(c) in HIDDEN_CATEGORIES or HIDDEN.match(c))
+
+    return "".join(f"\\u{{{ord(c):x}}}" if hidden(c) else c for c in text)
+
+
+def describe_input(tool, fields):
+    """Everything a tool call would do: the command or all fields, and a note on the command."""
+    fields = dict(fields)
+    command = fields.pop("command", "") if tool == "Bash" else ""
+    # Indented, a further line of a value cannot pass for the next field.
+    lines = "\n".join(
+        f"{key}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
+        .replace("\n", "\n    ")
+        for key, value in fields.items()
+    )
+    return (visible(command), visible(lines)) if command else (visible(lines), "")
+
+
+def add_request(body):
+    """Keep a machine's request until it is answered, and return its id."""
+    text, note = describe_input(body["tool"], body["input"])
+    folder = visible(f"folder: {short_path(body['cwd'])}".replace("\n", "\n    "))
+    now = time.time()
+    rid = secrets.token_urlsafe(16)
+    with _requests_lock:
+        _drop_silent_requests()
+        _requests[rid] = {
+            "id": rid,
+            "session": body["session"],
+            "machine": body["machine"],
+            "project": visible(project_name(body["cwd"])),
+            "tool": visible(body["tool"]),
+            "text": text,
+            "note": f"{folder}\n{note}".rstrip("\n"),
+            "since": int(now * 1000),
+            "seen": now,
+            "answer": None,
+        }
+    return rid
+
+
+def _drop_request(rid):
+    """Forget a request. Call it with the lock held."""
+    request = _requests.pop(rid, None)
+    if request:
+        _settled[request["session"]] = time.time()
+    return request
+
+
+def _drop_silent_requests():
+    """Forget the requests nobody asks about any more. Call it with the lock held."""
+    now = time.time()
+    for rid in [r["id"] for r in _requests.values() if now - r["seen"] > REQUEST_SILENT]:
+        _drop_request(rid)
+
+
+def poll_request(rid):
+    """What the machine that asked gets to know, None once the request is over.
+
+    An answer is handed over once, and not to a machine that was silent for a while:
+    after hours asleep it would run something allowed long ago.
+    """
+    with _requests_lock:
+        _drop_silent_requests()
+        request = _requests.get(rid)
+        if not request:
+            return None
+        if request["answer"]:
+            _drop_request(rid)
+        request["seen"] = time.time()
+        return {"id": rid, "answer": request["answer"]}
+
+
+def withdraw_request(rid):
+    with _requests_lock:
+        return _drop_request(rid)
+
+
+def answer_request(rid, answer):
+    """Whether the answer counted: only the first one to a request still open does."""
+    with _requests_lock:
+        _drop_silent_requests()
+        request = _requests.get(rid)
+        if not request or request["answer"]:
+            return False
+        request["answer"] = answer
+        _settled[request["session"]] = time.time()
+        return True
+
+
+def open_requests():
+    """The requests without an answer, the longest wait first."""
+    now = time.time()
+    with _requests_lock:
+        _drop_silent_requests()
+        for sid in [sid for sid, at in _settled.items() if now - at > REQUEST_SETTLED]:
+            del _settled[sid]
+        return [
+            {key: value for key, value in r.items() if key not in ("seen", "answer")}
+            for r in _requests.values() if not r["answer"]
+        ]
+
+
+def project_name(cwd):
+    """~/Projects/api/.claude/worktrees/fix -> api"""
+    return short_path(cwd).split("/")[:3][-1]
+
+
 def device_status(entry):
     """One of DEVICE_STATUSES for a running session's entry."""
     if entry.get("error") or entry.get("state") == "failed":
@@ -915,9 +1047,15 @@ def device_status(entry):
 
 
 def device_sessions():
-    """The running sessions for a small display, and the machines that went silent."""
+    """What a small display shows: the running sessions, their permission requests, and
+    the machines that went silent."""
     now = time.time()
     machines = machine_agents(DEVICE_STALE)
+    requests = open_requests()
+    for request in requests:
+        entry = machines.get(request["machine"], {}).get(request["session"], {})
+        request["title"] = visible(entry.get("name") or "")
+    asking = {r["session"] for r in requests}
     rows = []
     for machine, entries in machines.items():
         for sid, entry in entries.items():
@@ -926,13 +1064,16 @@ def device_sessions():
                 continue
             status = device_status(entry)
             since = entry.get("since") or entry["startedAt"]
-            if now - since / 1000 > DEVICE_STATUSES[status]:
+            if sid in asking:
+                status = "approval"
+            elif now - since / 1000 > DEVICE_STATUSES[status]:
                 continue
+            elif entry.get("status") == "waiting":
+                status = "working" if sid in _settled else "terminal"
             rows.append({
                 "id": sid,
                 "machine": machine,
-                # ~/Projects/api/.claude/worktrees/fix -> api
-                "project": short_path(entry["cwd"]).split("/")[:3][-1],
+                "project": project_name(entry["cwd"]),
                 "title": entry.get("name") or "",
                 "status": status,
                 "since": since,
@@ -943,7 +1084,7 @@ def device_sessions():
         host for host, directory in ingest.host_dirs(CONFIG["claude_dir"], CONFIG["local_host"])
         if host not in machines and (directory / "agents.json").exists()
     ]
-    return {"sessions": rows, "silent": silent}
+    return {"sessions": rows, "requests": requests, "silent": silent}
 
 
 # Background sessions, sessions started from a handoff, and anything compacted:
@@ -1246,8 +1387,18 @@ def refresher():
 # --- http ------------------------------------------------------------------
 
 
+PERMISSIONS = "/api/permissions"
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    unread_body = False
+
+    def parse_request(self):
+        parsed = super().parse_request()
+        if parsed:
+            self.unread_body = "Content-Length" in self.headers or "Transfer-Encoding" in self.headers
+        return parsed
 
     def log_message(self, *_args):
         pass
@@ -1257,6 +1408,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        # A body that was not read would be taken for the next request on the line.
+        if self.close_connection or self.unread_body:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1281,15 +1435,77 @@ class Handler(BaseHTTPRequestHandler):
             return self.stream()
 
         if url.path == "/api/sessions" and DEVICE_TOKEN:
-            sent = self.headers.get("Authorization", "").encode()
-            if not hmac.compare_digest(sent, f"Bearer {DEVICE_TOKEN}".encode()):
-                return self._send(401, b"wrong token", "text/plain; charset=utf-8")
-            return self.device_stream()
+            if self._has_token(DEVICE_TOKEN):
+                self.device_stream()
+            return None
+
+        if url.path.startswith(PERMISSIONS + "/") and HOOK_TOKEN:
+            if self._has_token(HOOK_TOKEN):
+                reply = poll_request(url.path.removeprefix(PERMISSIONS + "/"))
+                self._send_json(200 if reply else 404, reply or {})
+            return None
 
         return self._send(404, b"not found", "text/plain; charset=utf-8")
 
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        if not path.startswith(PERMISSIONS + "/") or not HOOK_TOKEN:
+            return self._send(404, b"not found", "text/plain; charset=utf-8")
+        if self._has_token(HOOK_TOKEN):
+            withdraw_request(path.removeprefix(PERMISSIONS + "/"))
+            self._send_json(200, {})
+        return None
+
+    def _has_token(self, token):
+        """Whether the request carries this token. If not, it is refused here."""
+        sent = self.headers.get("Authorization", "").encode()
+        if hmac.compare_digest(sent, f"Bearer {token}".encode()):
+            return True
+        self._send(401, b"wrong token", "text/plain; charset=utf-8")
+        return False
+
+    def _send_json(self, status, value):
+        self._send(status, json.dumps(value).encode(), "application/json")
+
+    def _read_json(self):
+        """The request's body as an object, or None when it is too long or not one."""
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+            if not 0 < length <= REQUEST_MAX_BYTES:
+                raise ValueError
+            text = self.rfile.read(length)
+            self.unread_body = False
+            body = json.loads(text)
+        except ValueError:
+            return None
+        return body if isinstance(body, dict) else None
+
+    def ask_permission(self):
+        """A machine's hook asks whether a tool call may run."""
+        body = self._read_json() or {}
+        fits = isinstance(body.get("input"), dict) and all(
+            isinstance(body.get(key), str) for key in ("machine", "session", "cwd", "tool")
+        )
+        if not fits:
+            return self._send_json(400, {})
+        # Without a device the answer can only come later, and not every session can wait.
+        return self._send_json(200, {"id": add_request(body), "device": _devices > 0})
+
+    def answer_permission(self):
+        """The device answers a request."""
+        body = self._read_json() or {}
+        if body.get("answer") not in ("allow", "deny"):
+            return self._send_json(400, {})
+        counted = answer_request(str(body.get("id")), body["answer"])
+        return self._send_json(200 if counted else 409, {})
+
     def do_POST(self):
-        if urlparse(self.path).path != "/api/refresh":
+        path = urlparse(self.path).path
+        if path == PERMISSIONS and HOOK_TOKEN:
+            return self.ask_permission() if self._has_token(HOOK_TOKEN) else None
+        if path == "/api/answer" and DEVICE_TOKEN:
+            return self.answer_permission() if self._has_token(DEVICE_TOKEN) else None
+        if path != "/api/refresh":
             return self._send(404, b"not found", "text/plain; charset=utf-8")
         result = refresh_limits(manual=True)
         with _state_lock:
@@ -1322,7 +1538,10 @@ class Handler(BaseHTTPRequestHandler):
         The comment in between tells the device that the line is still up, so it can
         stop showing sessions soon after it goes down.
         """
+        global _devices
         self._start_stream()
+        with _requests_lock:
+            _devices += 1
         sent = None
         beat = time.time()
         try:
@@ -1337,6 +1556,9 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(1)
         except (BrokenPipeError, ConnectionResetError):
             return
+        finally:
+            with _requests_lock:
+                _devices -= 1
 
     def stream(self):
         self._start_stream()

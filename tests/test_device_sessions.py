@@ -62,7 +62,7 @@ class DeviceSessionsTest(unittest.TestCase):
             entry("failed", "idle", error=True),
         )
         self.assertEqual(self.statuses(), [
-            ("permission", "approval"), ("failed", "error"), ("question", "input"),
+            ("question", "terminal"), ("permission", "terminal"), ("failed", "error"),
             ("busy", "working"), ("done", "done"),
         ])
 
@@ -112,7 +112,7 @@ class DeviceSessionsTest(unittest.TestCase):
     def get(self, token):
         server = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
         server.daemon_threads = True
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         connection = http.client.HTTPConnection(*server.server_address, timeout=5)

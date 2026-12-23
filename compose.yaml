@@ -36,6 +36,9 @@ services:
       # Lets a device read the open sessions at /api/sessions. Empty turns that
       # address off.
       DASHBOARD_DEVICE_TOKEN: ${DASHBOARD_DEVICE_TOKEN:-}
+      # Lets the machines' hooks ask that device for permissions. Empty turns
+      # that off.
+      DASHBOARD_HOOK_TOKEN: ${DASHBOARD_HOOK_TOKEN:-}
       # Day and hour boundaries are computed in the container's timezone, and the
       # base image is UTC. Without this the by-hour chart is drawn shifted from
       # your wall clock and "today" starts at the wrong moment.

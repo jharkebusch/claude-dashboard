@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Let a device answer Claude Code's permission requests.
+
+A `PermissionRequest` hook. It sends the request to the dashboard, waits for the
+answer given on the device and prints it. In every other case, no connection, no
+answer, any error, it prints nothing, and Claude Code's own dialog decides.
+
+Claude Code shows that dialog while the hook runs, and an answer there does not
+stop the hook, so this watches the session's state file for the dialog closing.
+For a subagent and for `claude -p` the dialog only comes, or the run only goes
+on, once the hook is over, so there it waits a short time only.
+"""
+
+import http.client
+import json
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+SETTINGS = Path.home() / ".config/claude-dashboard-sync.env"
+CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+
+CONNECT = 1        # seconds the first connection may take
+REPLY = 3          # seconds a reply may take
+POLL = 1           # seconds between two looks for an answer
+LOST = 10          # give up after this long without the server, which has dropped the request then
+DIALOG = 1         # a dialog that is not open after this long only opens once this ends
+HELD_UP = 20       # so wait no longer than this for it
+# These need more than a yes or no.
+QUESTIONS = {"AskUserQuestion", "ExitPlanMode"}
+
+DECISIONS = {
+    "allow": {"behavior": "allow"},
+    "deny": {"behavior": "deny", "message": "The user declined this on their phone."},
+}
+
+
+def settings():
+    """The sync's settings file, which systemd reads for the services next to this."""
+    values = {}
+    for line in SETTINGS.read_text().splitlines():
+        key, equals, value = line.partition("=")
+        if equals and not key.startswith("#"):
+            values[key.strip()] = value.strip().strip("\"'")
+    return values
+
+
+class Server:
+    def __init__(self, address, token):
+        self.url = urlsplit(address)
+        self.headers = {"Authorization": f"Bearer {token}"}
+        self.connection = None
+
+    def connect(self):
+        """Connect within CONNECT seconds, looking up the name included, which has no timeout."""
+        # Whoever can change a reply can allow commands, so only this machine goes without TLS.
+        local = self.url.hostname == "127.0.0.1"
+        kind = http.client.HTTPConnection if local else http.client.HTTPSConnection
+        connection = kind(self.url.hostname, self.url.port, timeout=CONNECT)
+
+        def attempt():
+            try:
+                connection.connect()
+                connected.set()
+            except OSError:
+                connection.close()
+
+        connected = threading.Event()
+        thread = threading.Thread(target=attempt, daemon=True)
+        thread.start()
+        thread.join(CONNECT)
+        if not connected.is_set():
+            raise ConnectionError
+        connection.sock.settimeout(REPLY)
+        self.connection = connection
+
+    def close(self):
+        if self.connection:
+            self.connection.close()
+        self.connection = None
+
+    def call(self, method, path="", body=None):
+        """The reply, or None when the server does not know the request (any more)."""
+        if self.connection is None:
+            self.connect()
+        try:
+            self.connection.request(
+                method, "/api/permissions" + path, body and json.dumps(body), self.headers
+            )
+            response = self.connection.getresponse()
+            reply = json.loads(response.read())
+        except (OSError, http.client.HTTPException, ValueError):
+            self.close()
+            raise ConnectionError from None
+        if response.will_close:
+            self.close()
+        return reply if response.status == 200 else None
+
+
+def read_state(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def find_state_file(session_id):
+    """The file in which Claude Code keeps the session's status, or None."""
+    for path in CLAUDE_DIR.glob("sessions/*.json"):
+        if read_state(path).get("sessionId") == session_id:
+            return path
+    return None
+
+
+def open_dialog(state_file):
+    """Tells one open dialog of the session from the next, None while there is none."""
+    state = read_state(state_file) if state_file else {}
+    if state.get("status") != "waiting":
+        return None
+    try:
+        os.kill(state["pid"], 0)
+    except OSError:  # the session was killed and left its file behind
+        return None
+    return state["statusUpdatedAt"]
+
+
+def wait_for_answer(server, rid, state_file, held_up, has_device):
+    """What was answered on the device, or None once the request is over without it."""
+    started = heard = time.monotonic()
+    asked = 0.0
+    dialog = None
+    while True:
+        now = time.monotonic()
+        if not held_up:
+            current = open_dialog(state_file)
+            if dialog is None:
+                dialog = current
+                held_up = current is None and now - started > DIALOG
+            elif current != dialog:
+                return None
+        if held_up and (not has_device or now - started > HELD_UP):
+            return None
+        if now - asked >= POLL:
+            asked = now
+            try:
+                reply = server.call("GET", f"/{rid}")
+            except ConnectionError:
+                if now - heard > LOST:
+                    return None
+            else:
+                heard = now
+                if reply is None:
+                    return None
+                # Checked, so that a reply that went astray never decides another request.
+                if reply["id"] == rid and reply["answer"]:
+                    return reply["answer"]
+        time.sleep(0.2)
+
+
+def main():
+    call = json.load(sys.stdin)
+    if call["tool_name"] in QUESTIONS:
+        return
+    config = settings()
+    server = Server(config["DASHBOARD_URL"], config["DASHBOARD_HOOK_TOKEN"])
+    # Claude Code ends the hook with this when its dialog is dismissed or the time is up.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+    rid = answer = None
+    try:
+        reply = server.call("POST", body={
+            "machine": config.get("DASHBOARD_MACHINE") or socket.gethostname().split(".")[0],
+            "session": call["session_id"],
+            "cwd": call["cwd"],
+            "tool": call["tool_name"],
+            "input": call["tool_input"],
+        })
+        if reply:
+            rid = reply["id"]
+            answer = wait_for_answer(
+                server, rid, find_state_file(call["session_id"]), "agent_id" in call, reply["device"]
+            )
+    except ConnectionError:
+        return
+    finally:
+        if rid and not answer:
+            server.close()  # it may have been stopped in the middle of a call
+            try:
+                server.call("DELETE", f"/{rid}")
+            except ConnectionError:
+                pass
+    if answer in DECISIONS:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PermissionRequest", "decision": DECISIONS[answer],
+        }}))
+
+
+if __name__ == "__main__":
+    main()
