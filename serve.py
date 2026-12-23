@@ -932,21 +932,54 @@ def visible(text):
 
 
 def describe_input(tool, fields):
-    """Everything a tool call would do: the command or all fields, and a note on the command."""
+    """Everything a tool call would do: the command, the plan or all fields, and a note on the first two."""
     fields = dict(fields)
-    command = fields.pop("command", "") if tool == "Bash" else ""
+    main = fields.pop({"Bash": "command", "ExitPlanMode": "plan"}.get(tool), "")
     # Indented, a further line of a value cannot pass for the next field.
     lines = "\n".join(
         f"{key}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
         .replace("\n", "\n    ")
         for key, value in fields.items()
     )
-    return (visible(command), visible(lines)) if command else (visible(lines), "")
+    return (visible(main), visible(lines)) if main else (visible(lines), "")
+
+
+def read_questions(fields):
+    """What AskUserQuestion asks. ValueError when the device could not show or answer it."""
+    try:
+        questions = [
+            {
+                "question": visible(q["question"]),
+                "multiple": q.get("multiSelect", False),
+                "options": [
+                    {"label": visible(o["label"]), "description": visible(o["description"])}
+                    for o in q["options"]
+                ],
+            }
+            for q in fields["questions"]
+        ]
+    except (AttributeError, KeyError, TypeError):
+        raise ValueError from None
+    if not questions or not all(q["options"] for q in questions):
+        raise ValueError
+    return questions
+
+
+def choices_fit(choices, questions):
+    """Whether every question has its list of chosen options: one, or with "multiple" at least one."""
+    return isinstance(choices, list) and len(choices) == len(questions) and all(
+        isinstance(chosen, list)
+        and all(type(i) is int and 0 <= i < len(q["options"]) for i in chosen)
+        and len(set(chosen)) == len(chosen)
+        and (len(chosen) >= 1 if q["multiple"] else len(chosen) == 1)
+        for chosen, q in zip(choices, questions)
+    )
 
 
 def add_request(body):
     """Keep a machine's request until it is answered, and return its id."""
     text, note = describe_input(body["tool"], body["input"])
+    questions = read_questions(body["input"]) if body["tool"] == "AskUserQuestion" else []
     folder = visible(f"folder: {short_path(body['cwd'])}".replace("\n", "\n    "))
     now = time.time()
     rid = secrets.token_urlsafe(16)
@@ -960,9 +993,11 @@ def add_request(body):
             "tool": visible(body["tool"]),
             "text": text,
             "note": f"{folder}\n{note}".rstrip("\n"),
+            "questions": questions,
             "since": int(now * 1000),
             "seen": now,
             "answer": None,
+            "choices": None,
         }
     return rid
 
@@ -996,7 +1031,7 @@ def poll_request(rid):
         if request["answer"]:
             _drop_request(rid)
         request["seen"] = time.time()
-        return {"id": rid, "answer": request["answer"]}
+        return {"id": rid, "answer": request["answer"], "choices": request["choices"]}
 
 
 def withdraw_request(rid):
@@ -1004,13 +1039,20 @@ def withdraw_request(rid):
         return _drop_request(rid)
 
 
-def answer_request(rid, answer):
-    """Whether the answer counted: only the first one to a request still open does."""
+def answer_request(rid, answer, choices=None):
+    """Whether the answer counted: only the first one to a request still open does.
+
+    ValueError when it allows a question without saying what was chosen.
+    """
     with _requests_lock:
         _drop_silent_requests()
         request = _requests.get(rid)
         if not request or request["answer"]:
             return False
+        if request["questions"] and answer == "allow":
+            if not choices_fit(choices, request["questions"]):
+                raise ValueError
+            request["choices"] = choices
         request["answer"] = answer
         _settled[request["session"]] = time.time()
         return True
@@ -1024,7 +1066,7 @@ def open_requests():
         for sid in [sid for sid, at in _settled.items() if now - at > REQUEST_SETTLED]:
             del _settled[sid]
         return [
-            {key: value for key, value in r.items() if key not in ("seen", "answer")}
+            {key: value for key, value in r.items() if key not in ("seen", "answer", "choices")}
             for r in _requests.values() if not r["answer"]
         ]
 
@@ -1488,15 +1530,22 @@ class Handler(BaseHTTPRequestHandler):
         )
         if not fits:
             return self._send_json(400, {})
+        try:
+            rid = add_request(body)
+        except ValueError:
+            return self._send_json(400, {})
         # Without a device the answer can only come later, and not every session can wait.
-        return self._send_json(200, {"id": add_request(body), "device": _devices > 0})
+        return self._send_json(200, {"id": rid, "device": _devices > 0})
 
     def answer_permission(self):
         """The device answers a request."""
         body = self._read_json() or {}
         if body.get("answer") not in ("allow", "deny"):
             return self._send_json(400, {})
-        counted = answer_request(str(body.get("id")), body["answer"])
+        try:
+            counted = answer_request(str(body.get("id")), body["answer"], body.get("choices"))
+        except ValueError:
+            return self._send_json(400, {})
         return self._send_json(200 if counted else 409, {})
 
     def do_POST(self):

@@ -33,6 +33,17 @@ ASK = {
     "machine": "laptop", "session": "s", "cwd": "/home/justin/Projects/uni",
     "tool": "Bash", "input": {"command": "make test"},
 }
+QUESTIONS = {"questions": [
+    {"question": "Which layout?", "header": "Layout", "multiSelect": False, "options": [
+        {"label": "Compact", "description": "One column"}, {"label": "Wide", "description": "Two columns"},
+    ]},
+    {"question": "Which parts?", "header": "Parts", "multiSelect": True, "options": [
+        {"label": "Header", "description": "Top"}, {"label": "Footer", "description": "Bottom"},
+        {"label": "Sidebar\u200b", "description": "Left"},
+    ]},
+]}
+ASK_QUESTIONS = {**ASK, "tool": "AskUserQuestion", "input": QUESTIONS}
+PLAN = {"plan": "# Plan\n1. Write it", "planFilePath": "/home/justin/.claude/plans/a.md"}
 
 
 class PermissionsCase(unittest.TestCase):
@@ -78,8 +89,22 @@ class RequestTest(PermissionsCase):
         self.assertAlmostEqual(request.pop("since") / 1000, time.time(), delta=5)
         self.assertEqual(request, {
             "id": rid, "session": "s", "machine": "laptop", "project": "uni", "title": "Fix it",
-            "tool": "Bash", "text": "make test", "note": "folder: ~/Projects/uni",
+            "tool": "Bash", "text": "make test", "note": "folder: ~/Projects/uni", "questions": [],
         })
+
+    def test_questions_reach_the_device_with_their_options(self):
+        serve.add_request(ASK_QUESTIONS)
+        layout, parts = serve.open_requests()[0]["questions"]
+        self.assertEqual(layout, {"question": "Which layout?", "multiple": False, "options": [
+            {"label": "Compact", "description": "One column"}, {"label": "Wide", "description": "Two columns"},
+        ]})
+        self.assertTrue(parts["multiple"])
+        self.assertEqual(parts["options"][2]["label"], "Sidebar\\u{200b}")
+
+    def test_the_chosen_options_reach_the_machine(self):
+        rid = serve.add_request(ASK_QUESTIONS)
+        self.assertTrue(serve.answer_request(rid, "allow", [[1], [0, 2]]))
+        self.assertEqual(serve.poll_request(rid), {"id": rid, "answer": "allow", "choices": [[1], [0, 2]]})
 
     def test_an_answer_reaches_the_machine_once(self):
         rid = serve.add_request(ASK)
@@ -143,6 +168,12 @@ class InputTest(unittest.TestCase):
             ("make\nmake install", "description: Build\ndangerouslyDisableSandbox: true"),
         )
 
+    def test_a_plan_is_shown_as_it_was_written(self):
+        self.assertEqual(
+            serve.describe_input("ExitPlanMode", PLAN),
+            ("# Plan\n1. Write it", "planFilePath: /home/justin/.claude/plans/a.md"),
+        )
+
     def test_other_tools_show_every_field_in_full(self):
         content = "ä" * 5000
         self.assertEqual(
@@ -196,6 +227,29 @@ class AddressTest(PermissionsCase):
             status, _ = self.call("POST", "/api/answer", "phone", {"id": rid, "answer": answer})
             self.assertEqual(status, 400)
         self.assertIsNone(serve.poll_request(rid)["answer"])
+
+    def test_choices_that_do_not_fit_the_questions_are_refused(self):
+        rid = serve.add_request(ASK_QUESTIONS)
+        for choices in (
+            None, {}, [], [[0]], [[0], [0], [0]], [0, 1],  # not one list per question
+            [[], [0]], [[0, 1], [0]], [[0], []],           # too few or too many
+            [[2], [0]], [[-1], [0]], [[0], [1, 1]], [[True], [0]], [["0"], [0]],
+        ):
+            body = {"id": rid, "answer": "allow", "choices": choices}
+            self.assertEqual(self.call("POST", "/api/answer", "phone", body)[0], 400, choices)
+        self.assertIsNone(serve.poll_request(rid)["answer"])
+        body = {"id": rid, "answer": "allow", "choices": [[1], [2, 0]]}
+        self.assertEqual(self.call("POST", "/api/answer", "phone", body)[0], 200)
+
+    def test_questions_the_device_could_not_show_are_refused(self):
+        option = {"label": "a", "description": "b"}
+        for questions in (
+            None, "ab", [], ["a"], [{"question": "a"}], [{"question": "a", "options": []}],
+            [{"question": 1, "options": [option]}], [{"question": "a", "options": [{"label": "a"}]}],
+        ):
+            body = {**ASK_QUESTIONS, "input": {"questions": questions}}
+            self.assertEqual(self.call("POST", "/api/permissions", "hook", body)[0], 400, questions)
+        self.assertEqual(serve.open_requests(), [])
 
     def test_a_request_that_is_too_long_or_incomplete_is_refused(self):
         for body in ({**ASK, "input": {"command": "x" * serve.REQUEST_MAX_BYTES}}, {"tool": "Bash"}):
@@ -258,7 +312,7 @@ class HookTest(PermissionsCase):
             {"sessionId": "s", "pid": os.getpid(), "status": status, "statusUpdatedAt": time.time()}
         ))
 
-    def start(self, tool="Bash", **more):
+    def start(self, tool="Bash", given=ASK["input"], **more):
         env = {**os.environ, "HOME": str(self.home)}
         env.pop("CLAUDE_CONFIG_DIR", None)
         hook = subprocess.Popen(
@@ -268,7 +322,7 @@ class HookTest(PermissionsCase):
         self.addCleanup(hook.kill)
         hook.stdin.write(json.dumps({
             "session_id": "s", "cwd": "/home/justin/Projects/uni",
-            "tool_name": tool, "tool_input": {"command": "make test"}, **more,
+            "tool_name": tool, "tool_input": given, **more,
         }))
         hook.stdin.close()
         hook.stdin = None  # communicate() would write to it again
@@ -338,7 +392,7 @@ class HookTest(PermissionsCase):
         serve._devices = 0
         started = time.monotonic()
         self.assertIsNone(self.decision(self.start(agent_id="a")))
-        self.assertLess(time.monotonic() - started, approve.HELD_UP / 2)
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_a_server_that_is_off_gives_no_decision(self):
         self.configure(1)
@@ -353,10 +407,33 @@ class HookTest(PermissionsCase):
         serve.HOOK_TOKEN = "other"
         self.assertIsNone(self.decision(self.start()))
 
-    def test_questions_are_left_to_the_terminal(self):
-        for tool in ("AskUserQuestion", "ExitPlanMode"):
-            self.assertIsNone(self.decision(self.start(tool)))
-        self.assertEqual(serve._requests, {})
+    def test_questions_are_answered_with_their_original_labels(self):
+        self.set_status("waiting")
+        hook = self.start("AskUserQuestion", QUESTIONS)
+        serve.answer_request(self.request(), "allow", [[1], [0, 2]])
+        self.assertEqual(self.decision(hook), {"behavior": "allow", "updatedInput": {
+            **QUESTIONS, "answers": {"Which layout?": "Wide", "Which parts?": "Header, Sidebar\u200b"},
+        }})
+
+    def test_questions_the_server_refuses_are_left_to_the_terminal(self):
+        self.assertIsNone(self.decision(self.start("AskUserQuestion", {"questions": []})))
+
+    def test_an_approved_plan_goes_on_in_auto_mode(self):
+        self.set_status("waiting")
+        hook = self.start("ExitPlanMode", PLAN)
+        serve.answer_request(self.request(), "allow")
+        self.assertEqual(self.decision(hook), {
+            "behavior": "allow", "updatedInput": PLAN,
+            "updatedPermissions": [{"type": "setMode", "mode": "auto", "destination": "session"}],
+        })
+
+    def test_a_declined_plan_makes_claude_ask_what_to_change(self):
+        self.set_status("waiting")
+        hook = self.start("ExitPlanMode", PLAN)
+        serve.answer_request(self.request(), "deny")
+        decision = self.decision(hook)
+        self.assertEqual(decision["behavior"], "deny")
+        self.assertIn("Ask what to change", decision["message"])
 
 
 class TransportTest(unittest.TestCase):
