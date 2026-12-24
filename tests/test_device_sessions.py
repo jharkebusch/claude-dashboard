@@ -156,6 +156,7 @@ class DeviceSessionsTest(unittest.TestCase):
             self.said({"type": "text", "text": "All tests pass."}),
             self.said({"type": "tool_use", "name": "Bash", "input": {}}),
             self.said({"type": "text", "text": "From a subagent"}, isSidechain=True),
+            self.said({"type": "text", "text": "No response requested."}),
             {"type": "user", "message": {"content": "Thanks"}},
         )
         self.assertEqual(serve.session_details("s")["message"], {"text": "All tests pass.", "at": 1798059600000})
