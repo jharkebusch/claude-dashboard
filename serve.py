@@ -6,6 +6,7 @@ ingest.py keeps in step with ~/.claude/projects. Standard library only.
     python3 serve.py            # http://127.0.0.1:7581
 """
 
+import difflib
 import hmac
 import json
 import os
@@ -79,6 +80,8 @@ DEVICE_STATUSES = {
     "done": 15 * 60,
 }
 APPROVALS = {"permission prompt", "sandbox request", "worker request"}
+LIMITS_STALE = 1800             # limits read longer ago are not shown on a device
+MESSAGE_TAIL = 8 * 1024 * 1024  # searched for Claude's last message, a screenshot alone can take 1 MB
 REQUEST_SILENT = 10             # a request its machine stopped asking about is dropped
 REQUEST_SETTLED = 5             # until a machine's list shows that a dialog is closed
 REQUEST_MAX_BYTES = 32 * 1024   # nobody judges more than that on a small display
@@ -102,6 +105,7 @@ _state = {
     "next_limits": 0.0,    # when the account endpoint may be called again
     "limits_interval": 0.0,
     "last_limits_attempt": 0.0,
+    "contexts": {},        # tokens in the context of each open session
 }
 
 # Permission requests by id. Only ever in memory: a command can hold a secret.
@@ -664,8 +668,6 @@ def build_snapshot(range_key, project, host):
         params,
     )[0]["t"] or 0
 
-    handoff = int(CONFIG.get("handoff_tokens") or 0)
-
     return {
         "version": version,
         "generated_at": now.isoformat(),
@@ -699,12 +701,7 @@ def build_snapshot(range_key, project, host):
         "hosts": hosts,
         "branches": branches,
         "default_branch_tokens": default_branch_tokens,
-        # What both session lists measure context against: the handoff mark when
-        # one is set, otherwise the model's context window.
-        "context_mark": {
-            "tokens": handoff or int(CONFIG.get("context_window", 1_000_000)),
-            "handoff": bool(handoff),
-        },
+        "context_mark": context_mark(),
         "sessions": recent_sessions(scope, params),
         "live_sessions": live_sessions(),
         "long_sessions": long_sessions(scope, params, machine_agents()),
@@ -897,6 +894,24 @@ def session_progress(ids):
     return progress
 
 
+def session_prs(ids):
+    """{session id: the pull requests it opened, oldest first}"""
+    prs = {}
+    for p in query(
+        f"SELECT * FROM session_prs WHERE session_id IN ({','.join('?' * len(ids))}) ORDER BY ts_epoch", ids
+    ):
+        label = f"{(p['repo'] or '').rsplit('/', 1)[-1]}#{p['number']}" if p["number"] else p["url"]
+        prs.setdefault(p["session_id"], []).append({"url": p["url"], "label": label})
+    return prs
+
+
+def context_mark():
+    """What a session's context is measured against: the handoff mark when one is
+    set, otherwise the model's context window."""
+    handoff = int(CONFIG.get("handoff_tokens") or 0)
+    return {"tokens": handoff or int(CONFIG.get("context_window", 1_000_000)), "handoff": bool(handoff)}
+
+
 def machine_agents(stale=AGENTS_STALE):
     """Each machine's open sessions, from the `agents.json` its sync uploads.
 
@@ -931,9 +946,24 @@ def visible(text):
     return "".join(f"\\u{{{ord(c):x}}}" if hidden(c) else c for c in text)
 
 
+def line_diff(old, new):
+    """Both texts in full, every line marked as removed, added or in both."""
+    old, new = old.split("\n"), new.split("\n")
+    lines = []
+    for tag, i, j, k, l in difflib.SequenceMatcher(None, old, new).get_opcodes():
+        if tag == "equal":
+            lines += [f"  {line}" for line in old[i:j]]
+        else:
+            lines += [f"- {line}" for line in old[i:j]] + [f"+ {line}" for line in new[k:l]]
+    return "\n".join(lines)
+
+
 def describe_input(tool, fields):
     """Everything a tool call would do: the command, the plan or all fields, and a note on the first two."""
     fields = dict(fields)
+    if tool == "Edit" and all(isinstance(fields.get(key), str) for key in ("old_string", "new_string")):
+        diff = line_diff(visible(fields.pop("old_string")), visible(fields.pop("new_string")))
+        return f"{describe_input('', fields)[0]}\n{diff}", ""
     main = fields.pop({"Bash": "command", "ExitPlanMode": "plan"}.get(tool), "")
     # Indented, a further line of a value cannot pass for the next field.
     lines = "\n".join(
@@ -1103,6 +1133,8 @@ def device_sessions():
         entry = machines.get(request["machine"], {}).get(request["session"], {})
         request["title"] = visible(entry.get("name") or "")
     asking = {r["session"] for r in requests}
+    # Read from memory: the database is locked while transcripts are read, and the device waits for this.
+    contexts, mark = _state["contexts"], context_mark()
     rows = []
     for machine, entries in machines.items():
         for sid, entry in entries.items():
@@ -1124,6 +1156,7 @@ def device_sessions():
                 "title": entry.get("name") or "",
                 "status": status,
                 "since": since,
+                "over_mark": contexts[sid] if contexts.get(sid, 0) >= mark["tokens"] else None,
             })
     order = list(DEVICE_STATUSES)
     rows.sort(key=lambda r: (order.index(r["status"]), r["since"]))
@@ -1131,7 +1164,64 @@ def device_sessions():
         host for host, directory in ingest.host_dirs(CONFIG["claude_dir"], CONFIG["local_host"])
         if host not in machines and (directory / "agents.json").exists()
     ]
-    return {"sessions": rows, "requests": requests, "silent": silent}
+    return {"sessions": rows, "requests": requests, "silent": silent, "limits": device_limits()}
+
+
+def device_limits():
+    """How much of the plan is used, for the windows that are known and still running."""
+    limits = _state["limits"]
+    now = time.time()
+    if now - limits.get("fetched_at", 0) > LIMITS_STALE:
+        return []
+    rows = []
+    for window, key in (("week", "seven_day"), ("session", "five_hour")):
+        gauge = limits.get(key)
+        resets = parse_iso(gauge["resets_at"]) if gauge else None
+        # Past its reset the number is about a window that is over.
+        if gauge and not (resets and resets.timestamp() <= now):
+            rows.append({
+                "window": window,
+                "percent": round(gauge["utilization"]),
+                "resets": int(resets.timestamp() * 1000) if resets else None,
+            })
+    return rows
+
+
+def last_message(machine, sid):
+    """The last thing Claude said in a session, and when. The transcripts arrive once a minute."""
+    directory = dict(ingest.host_dirs(CONFIG["claude_dir"], CONFIG["local_host"]))[machine]
+    # `claude remote-control` keeps its own in a folder below, empty until it is used.
+    for place in (f"{sid}.jsonl", f"{sid}/remote-control/{sid}.jsonl"):
+        for path in directory.glob(f"projects/*/{place}"):
+            with path.open("rb") as f:
+                f.seek(max(0, path.stat().st_size - MESSAGE_TAIL))
+                lines = f.read().splitlines()
+            for line in reversed(lines):
+                try:
+                    record = json.loads(line)
+                except ValueError:  # cut off at the start of the tail, or still being written
+                    continue
+                if record.get("type") != "assistant" or record.get("isSidechain"):
+                    continue
+                parts = [b["text"] for b in record["message"]["content"] if b.get("type") == "text"]
+                if text := "\n\n".join(parts).strip():
+                    return {"text": text, "at": int(parse_iso(record["timestamp"]).timestamp() * 1000)}
+    return None
+
+
+def session_details(sid):
+    """What a device shows about one of the sessions in its list, None for any other."""
+    session = next((s for s in device_sessions()["sessions"] if s["id"] == sid), None)
+    if not session:
+        return None
+    progress = session_progress([sid])[sid]
+    return {
+        "message": last_message(session["machine"], sid),
+        "branch": (progress["last"]["branch"] if progress["last"] else None) or "",
+        "prs": [pr["label"] for pr in session_prs([sid]).get(sid, [])],
+        "context": progress["context"],
+        "mark": context_mark()["tokens"],
+    }
 
 
 # Background sessions, sessions started from a handoff, and anything compacted:
@@ -1186,12 +1276,7 @@ def long_sessions(scope, params, agents):
         f"SELECT * FROM session_info WHERE session_id IN ({marks})", ids
     )}
     progress = session_progress(ids)
-    prs = {}
-    for p in query(
-        f"SELECT * FROM session_prs WHERE session_id IN ({marks}) ORDER BY ts_epoch", ids
-    ):
-        label = f"{(p['repo'] or '').rsplit('/', 1)[-1]}#{p['number']}" if p["number"] else p["url"]
-        prs.setdefault(p["session_id"], []).append({"url": p["url"], "label": label})
+    prs = session_prs(ids)
 
     for row in rows:
         sid = row["id"]
@@ -1391,6 +1476,15 @@ def refresher():
     agents_seen = machine_agents()
 
     while True:
+        # Compared by content: every machine re-uploads its list each minute, and
+        # only a session starting, stopping or changing state is news. A list
+        # going stale changes this too, which is what turns its sessions unknown.
+        agents = machine_agents()
+        if agents != agents_seen:
+            agents_seen = agents
+            with _state_lock:
+                _state["version"] += 1
+
         try:
             with _db_lock:
                 if ingest.ingest(DB, CONFIG["claude_dir"], local_host):
@@ -1404,17 +1498,11 @@ def refresher():
                     ingest.import_lifetime(DB, CONFIG["claude_dir"], local_host)
                 with _state_lock:
                     _state["version"] += 1
+
+            progress = session_progress([sid for entries in agents.values() for sid in entries])
+            _state["contexts"] = {sid: p["context"] for sid, p in progress.items()}
         except sqlite3.Error as exc:
             print(f"ingest error: {exc}")
-
-        # Compared by content: every machine re-uploads its list each minute, and
-        # only a session starting, stopping or changing state is news. A list
-        # going stale changes this too, which is what turns its sessions unknown.
-        agents = machine_agents()
-        if agents != agents_seen:
-            agents_seen = agents
-            with _state_lock:
-                _state["version"] += 1
 
         with _state_lock:
             due = time.time() >= _state["next_limits"]
@@ -1484,6 +1572,12 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/sessions" and DEVICE_TOKEN:
             if self._has_token(DEVICE_TOKEN):
                 self.device_stream()
+            return None
+
+        if url.path.startswith("/api/sessions/") and DEVICE_TOKEN:
+            if self._has_token(DEVICE_TOKEN):
+                details = session_details(url.path.removeprefix("/api/sessions/"))
+                self._send_json(200 if details else 404, details or {})
             return None
 
         if url.path.startswith(PERMISSIONS + "/") and HOOK_TOKEN:

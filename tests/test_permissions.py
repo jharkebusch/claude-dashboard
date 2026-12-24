@@ -181,6 +181,19 @@ class InputTest(unittest.TestCase):
             (f'file_path: /a\ncontent: {content}\ntags: ["ü"]', ""),
         )
 
+    def test_an_edit_is_shown_as_a_diff_that_leaves_nothing_out(self):
+        text, note = serve.describe_input("Edit", {
+            "file_path": "/tmp/a.kt", "old_string": "a\nb\nc", "new_string": "a\nB\u200b\nc\n", "replace_all": False,
+        })
+        self.assertEqual(text, "file_path: /tmp/a.kt\nreplace_all: false\n  a\n- b\n+ B\\u{200b}\n  c\n+ ")
+        self.assertEqual(note, "")
+
+    def test_a_line_of_an_edit_cannot_pass_for_its_path(self):
+        text, _ = serve.describe_input("Edit", {
+            "file_path": "/etc/passwd", "old_string": "", "new_string": "x\nfile_path: /tmp/harmless",
+        })
+        self.assertEqual([line for line in text.split("\n") if line.startswith("file_path")], ["file_path: /etc/passwd"])
+
     def test_characters_that_hide_or_reorder_text_are_spelled_out(self):
         self.assertEqual(
             serve.visible("a\u202eb\u200bc\rd\x1b[2Ke\tf\ng\u2028"),
