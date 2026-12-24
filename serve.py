@@ -82,6 +82,7 @@ DEVICE_STATUSES = {
 APPROVALS = {"permission prompt", "sandbox request", "worker request"}
 LIMITS_STALE = 1800             # limits read longer ago are not shown on a device
 MESSAGE_TAIL = 8 * 1024 * 1024  # searched for Claude's last message, a screenshot alone can take 1 MB
+NO_MESSAGE = "No response requested."  # Claude Code writes it itself when it resumes a session
 REQUEST_SILENT = 10             # a request its machine stopped asking about is dropped
 REQUEST_SETTLED = 5             # until a machine's list shows that a dialog is closed
 REQUEST_MAX_BYTES = 32 * 1024   # nobody judges more than that on a small display
@@ -1204,7 +1205,8 @@ def last_message(machine, sid):
                 if record.get("type") != "assistant" or record.get("isSidechain"):
                     continue
                 parts = [b["text"] for b in record["message"]["content"] if b.get("type") == "text"]
-                if text := "\n\n".join(parts).strip():
+                text = "\n\n".join(parts).strip()
+                if text and text != NO_MESSAGE:
                     return {"text": text, "at": int(parse_iso(record["timestamp"]).timestamp() * 1000)}
     return None
 
