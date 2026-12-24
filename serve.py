@@ -81,7 +81,7 @@ DEVICE_STATUSES = {
 }
 APPROVALS = {"permission prompt", "sandbox request", "worker request"}
 LIMITS_STALE = 1800             # limits read longer ago are not shown on a device
-MESSAGE_TAIL = 256 * 1024       # how much of a transcript's end is searched for Claude's last message
+MESSAGE_TAIL = 8 * 1024 * 1024  # searched for Claude's last message, a screenshot alone can take 1 MB
 REQUEST_SILENT = 10             # a request its machine stopped asking about is dropped
 REQUEST_SETTLED = 5             # until a machine's list shows that a dialog is closed
 REQUEST_MAX_BYTES = 32 * 1024   # nobody judges more than that on a small display
@@ -1476,6 +1476,15 @@ def refresher():
     agents_seen = machine_agents()
 
     while True:
+        # Compared by content: every machine re-uploads its list each minute, and
+        # only a session starting, stopping or changing state is news. A list
+        # going stale changes this too, which is what turns its sessions unknown.
+        agents = machine_agents()
+        if agents != agents_seen:
+            agents_seen = agents
+            with _state_lock:
+                _state["version"] += 1
+
         try:
             with _db_lock:
                 if ingest.ingest(DB, CONFIG["claude_dir"], local_host):
@@ -1489,22 +1498,11 @@ def refresher():
                     ingest.import_lifetime(DB, CONFIG["claude_dir"], local_host)
                 with _state_lock:
                     _state["version"] += 1
+
+            progress = session_progress([sid for entries in agents.values() for sid in entries])
+            _state["contexts"] = {sid: p["context"] for sid, p in progress.items()}
         except sqlite3.Error as exc:
             print(f"ingest error: {exc}")
-
-        # Compared by content: every machine re-uploads its list each minute, and
-        # only a session starting, stopping or changing state is news. A list
-        # going stale changes this too, which is what turns its sessions unknown.
-        agents = machine_agents()
-        if agents != agents_seen:
-            agents_seen = agents
-            with _state_lock:
-                _state["version"] += 1
-
-        ids = [sid for entries in agents.values() for sid in entries]
-        if ids:
-            progress = session_progress(ids)
-            _state["contexts"] = {sid: progress[sid]["context"] for sid in ids}
 
         with _state_lock:
             due = time.time() >= _state["next_limits"]

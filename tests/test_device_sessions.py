@@ -4,6 +4,7 @@ import http.client
 import importlib.util
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -158,6 +159,25 @@ class DeviceSessionsTest(unittest.TestCase):
             {"type": "user", "message": {"content": "Thanks"}},
         )
         self.assertEqual(serve.session_details("s")["message"], {"text": "All tests pass.", "at": 1798059600000})
+
+    def test_a_screenshot_read_after_the_last_message_does_not_hide_it(self):
+        self.upload(entry("s", "busy"))
+        self.transcript(
+            self.said({"type": "text", "text": "I look at the screen."}),
+            {"type": "user", "message": {"content": "x" * 1_000_000}},
+        )
+        self.assertEqual(serve.session_details("s")["message"]["text"], "I look at the screen.")
+
+    def test_a_database_error_does_not_end_the_refresher(self):
+        class Enough(Exception):
+            pass
+
+        with mock.patch.object(serve, "session_progress", side_effect=sqlite3.OperationalError("disk I/O error")), \
+                mock.patch.object(serve, "refresh_limits"), \
+                mock.patch.object(serve.time, "sleep", side_effect=[None, Enough]), \
+                self.assertRaises(Enough):
+            self.upload(entry("s", "busy"))
+            serve.refresher()
 
     def test_a_session_without_a_transcript_has_details_without_a_message(self):
         self.upload(entry("s", "busy"))
